@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/11/2026 09:10</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/11/2026 09:25</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -665,7 +665,8 @@ const AG_DEF={
   avSoir:{calme:45,normal:100},                    // avant-saison : couverts du soir pour passer en calme / normal
   prodMin:110,                                     // CA minimum par heure d'équipier (0 = pas de contrôle)
   prodMode:'jour',                                 // contrôle de la productivité sur la journée entière ou sur chaque service
-  depasse:4,                                       // heures possibles au-delà du contrat dans la semaine
+  depasse:4,                                       // heures possibles au-delà du contrat dans la semaine (salariés non annualisés)
+  annu:{actif:true,plafond:44,debut:'',fin:''},    // annualisation sur la saison : plafond hebdo, dates (vides = déduites des périodes)
   trames:{},
   // Périodes : jeu de trames et jours d'ouverture de chaque mois (1 = lundi … 7 = dimanche)
   periodes:{1:{jeu:'ferme',jours:[]},2:{jeu:'ferme',jours:[]},3:{jeu:'avant',jours:[5,6,7]},4:{jeu:'avant',jours:[3,4,5,6,7]},
@@ -675,7 +676,7 @@ const AG_DEF={
 };
 function AG(){
   const a=S.par.agent||{};
-  return{...AG_DEF,...a,split:{...AG_DEF.split,...(a.split||{})},midi:{...AG_DEF.midi,...(a.midi||{})},soir:{...AG_DEF.soir,...(a.soir||{})},avMidi:{...AG_DEF.avMidi,...(a.avMidi||{})},avSoir:{...AG_DEF.avSoir,...(a.avSoir||{})},trames:{...AG_DEF.trames,...(a.trames||{})},periodes:{...AG_DEF.periodes,...(a.periodes||{})}};
+  return{...AG_DEF,...a,split:{...AG_DEF.split,...(a.split||{})},midi:{...AG_DEF.midi,...(a.midi||{})},soir:{...AG_DEF.soir,...(a.soir||{})},avMidi:{...AG_DEF.avMidi,...(a.avMidi||{})},avSoir:{...AG_DEF.avSoir,...(a.avSoir||{})},trames:{...AG_DEF.trames,...(a.trames||{})},periodes:{...AG_DEF.periodes,...(a.periodes||{})},annu:{...AG_DEF.annu,...(a.annu||{})}};
 }
 function agSet(path,val){
   const a=AG();const ks=path.split('.');let o=a;
@@ -813,11 +814,41 @@ function agSlotsJour(dk,J){
   return[...midi.map(sl=>({...sl,serv:'midi'})),...soir.map(sl=>({...sl,serv:'soir'}))];
 }
 
+// ── Annualisation : compteur d'heures sur la saison ──
+function agSaison(dk){
+  const a=AG(),y=+dk.slice(0,4);
+  if(a.annu.debut&&a.annu.fin)return{debut:a.annu.debut,fin:a.annu.fin,auto:false};
+  const ms=[];for(let m=1;m<=12;m++){const p=a.periodes[m];if(p&&p.jeu!=='ferme'&&(p.jours||[]).length)ms.push(m);}
+  if(!ms.length)return null;
+  const m1=Math.min(...ms),m2=Math.max(...ms);
+  return{debut:`${y}-${p2(m1)}-01`,fin:iso(new Date(y,m2,0)),auto:true};
+}
+function agNbSem(d1,d2){return Math.max(0,(new Date(d2+'T12:00')-new Date(d1+'T12:00'))/864e5+1)/7;}
+function agAnnualise(e){return AG().annu.actif&&(e._contractType||'CDI')!=='CDD';}
+function agCompteur(e,lundi){
+  const s=agSaison(lundi);if(!s)return null;
+  const dim=iso(addD(new Date(lundi+'T12:00'),6));
+  const obj=agNbSem(s.debut,s.fin)*(+e.heures||35);
+  let avant=0,semaine=0;
+  for(const dk in S.plan){
+    if(dk<s.debut||dk>s.fin)continue;
+    const h=shifts(dk,e.id).reduce((x,y)=>x+y.e-y.s,0)/60;
+    if(dk<lundi)avant+=h;else if(dk<=dim)semaine+=h;
+  }
+  const semRest=Math.max(1,Math.ceil(agNbSem(lundi>s.debut?lundi:s.debut,s.fin)-1e-6));
+  const reste=obj-avant;
+  return{obj,avant,semaine,reste,semRest,rythme:reste/semRest,debut:s.debut,fin:s.fin,dansSaison:dim>=s.debut&&lundi<=s.fin};
+}
+
 // ── Moteur de placement ──
 // Construit toute la semaine d'un coup, plusieurs essais, garde le meilleur.
 function agMoteur(slotsByDay,base,budgetMs){
   const a=AG(),dks=Object.keys(slotsByDay).sort(),wk=new Set(dks);
   const emps=S.emps.filter(e=>e.actif!==false);
+  // Plafond et cible d'heures de la semaine : annualisés → rythme à tenir pour finir la saison ; autres → contrat
+  const PL=Math.min(+a.annu.plafond||44,LG('lgMaxSem'));
+  const CB={};emps.forEach(e=>{const c=agAnnualise(e)?agCompteur(e,dks[0]):null;
+    CB[e.id]=c&&c.dansSaison?{cap:PL,cible:Math.max(0,Math.min(PL,c.rythme)),prio:Math.max(0,Math.min(.3,(c.rythme-(+e.heures||35))/(+e.heures||35)))}:{cap:(+e.heures||35)+(+a.depasse||0),cible:+e.heures||35,prio:0};});
   const qual=(e,dk,sl)=>(e.postes||[]).includes(sl.poste)&&!absOn(e.id,dk)&&inContract(e,dk)&&isAvail(e,dk,sl.s,sl.e);
   const all=[];dks.forEach(dk=>slotsByDay[dk].forEach(sl=>all.push({dk,sl,nq:emps.filter(e=>qual(e,dk,sl)).length})));
   const t0=Date.now();let best=null,iter=0;
@@ -830,14 +861,14 @@ function agMoteur(slotsByDay,base,budgetMs){
       if(!qual(e,dk,sl))return false;
       const cur=(np[dk]||{})[e.id]||[];
       if(cur.some(x=>x.s<sl.e&&x.e>sl.s))return false;
-      if(hrs[e.id]+(sl.e-sl.s)/60>e.heures+(+a.depasse||0))return false;
+      if(hrs[e.id]+(sl.e-sl.s)/60>CB[e.id].cap)return false;
       return!legalCheck(e.id,dk,[...cur,{s:sl.s,e:sl.e,poste:sl.poste}],get).errs.length;
     };
     const put=(e,dk,sl)=>{if(!np[dk])np[dk]={};const cur=np[dk][e.id]||[];if(!cur.length)nbj[e.id]++;np[dk][e.id]=[...cur,{s:sl.s,e:sl.e,poste:sl.poste}].sort((x,y)=>x.s-y.s);hrs[e.id]+=(sl.e-sl.s)/60;};
     const del=(e,dk,sl)=>{const cur=np[dk][e.id].filter(x=>!(x.s===sl.s&&x.e===sl.e&&x.poste===sl.poste));np[dk][e.id]=cur;if(!cur.length)nbj[e.id]--;hrs[e.id]-=(sl.e-sl.s)/60;};
     const score=(e,dk,sl)=>{
       const cur=(np[dk]||{})[e.id]||[];
-      let s=hrs[e.id]/Math.max(1,e.heures);
+      let s=hrs[e.id]/Math.max(1,CB[e.id].cible)-CB[e.id].prio;
       if(mainP(e)!==sl.poste)s+=.15;
       if(cur.length)s+=(cur.some(x=>x.poste===sl.poste)?-.08:.05)-.3;
       return s+rnd()*.12;
@@ -867,7 +898,7 @@ function agMoteur(slotsByDay,base,budgetMs){
       }
       if(!fait)reste.push({dk,sl});
     });
-    let ecart=0;emps.forEach(e=>{const d=hrs[e.id]-e.heures;ecart+=d>0?d*d*.5:d*d*.05;});
+    let ecart=0;emps.forEach(e=>{const d=hrs[e.id]-CB[e.id].cible;ecart+=d>0?d*d*.5:d*d*.05;});
     return{np,vides:reste,hrs,nbj,cout:reste.length*1000+ecart};
   }
   let seed=12345;const rnd=()=>{seed=(seed*16807)%2147483647;return(seed-1)/2147483646;};
@@ -914,7 +945,8 @@ function agProposer(mode){
       const nj=dks.filter(dk=>shifts(dk,e.id).length).length;
       const cp=dks.filter(dk=>{const l=shifts(dk,e.id).slice().sort((x,y)=>x.s-y.s);return l.some((x,i)=>i&&x.s>l[i-1].e);}).length;
       const warns=dks.reduce((n,dk)=>n+(shifts(dk,e.id).length?legalCheck(e.id,dk,shifts(dk,e.id)).warns.length:0),0);
-      return{id:e.id,nom:(e.prenom+' '+e.nom).trim(),heures:e.heures,hs,nj,cp,warns};
+      const c=agAnnualise(e)?agCompteur(e,dks[0]):null;
+      return{id:e.id,nom:(e.prenom+' '+e.nom).trim(),heures:e.heures,hs,nj,cp,warns,annu:c&&c.dansSaison?{obj:c.obj,fait:c.avant+c.semaine,rythme:c.rythme}:null};
     });
     const raisons=R.vides.map(v=>{
       const q=R.emps.filter(e=>(e.postes||[]).includes(v.sl.poste));
@@ -933,7 +965,10 @@ function agProposer(mode){
 // ── Équipe de simulation (copie de test uniquement) ──
 function agSimCharger(n){
   const mix=[['Moule','Frite','Plonge'],['Frite','Moule','Plonge'],['Salle','Bar','Plonge'],['Bar','Salle'],['Salle','Plonge','Frite'],['Moule','Salle','Plonge']];
-  S.simEmps=Array.from({length:n},(_,i)=>({id:'sim_'+(i+1),prenom:'Employé',nom:String(i+1),postes:mix[i%mix.length].map(pidOr),heures:35}));
+  // 1 à 4 : CDI annualisés · 5 : CDD de mai à septembre (l'extra de mai) · 6 et plus : CDD de juin à septembre
+  const y=MON.getFullYear();
+  S.simEmps=Array.from({length:n},(_,i)=>({id:'sim_'+(i+1),prenom:'Employé',nom:String(i+1),postes:mix[i%mix.length].map(pidOr),heures:35,
+    type:i<4?'CDI':'CDD',debut:i<4?null:(i===4?y+'-05-01':y+'-06-01'),fin:i<4?null:y+'-09-30'}));
   rebuildEmps();autoSave();renderAgent();
 }
 function agSimRetirer(){
@@ -944,8 +979,8 @@ function agSimRetirer(){
 function agSimMerge(){
   if(typeof TEST_MODE==='undefined'||!TEST_MODE||!Array.isArray(S.simEmps))return;
   S.emps=S.emps.filter(e=>!e._sim);
-  S.simEmps.forEach(x=>S.emps.push({id:x.id,prenom:x.prenom,nom:x.nom,postes:x.postes,heures:x.heures,actif:true,_sim:true,_name:x.prenom+' '+x.nom,_contractType:'CDI',
-    contractStart:null,contractEnd:null,dispo:{},dispoH:null,dispoSet:false,dispoNotes:'',phone:'',email:'',address:'',nir:'',cpReport:0}));
+  S.simEmps.forEach(x=>S.emps.push({id:x.id,prenom:x.prenom,nom:x.type==='CDD'?x.nom+' (CDD)':x.nom+' (CDI)',postes:x.postes,heures:x.heures,actif:true,_sim:true,_name:x.prenom+' '+x.nom,_contractType:x.type||'CDI',
+    contractStart:x.debut||null,contractEnd:x.fin||null,dispo:{},dispoH:null,dispoSet:false,dispoNotes:'',phone:'',email:'',address:'',nir:'',cpReport:0}));
   // Pendant la simulation, on peut masquer les vrais équipiers (ils ne sont pas supprimés, juste cachés dans cette copie)
   if(S.simSeul!==false&&S.simEmps.length)S.emps=S.emps.filter(e=>e._sim);
 }
@@ -987,7 +1022,12 @@ function agRegles(){
     • Jour fermé : aucun créneau. Un jour précis peut être ouvert ou fermé à la main dans le tableau<br>
     <b>Placement des équipiers</b><br>
     • Seulement sur un poste que l'équipier sait tenir, dans ses disponibilités, hors absences et dans sa période de contrat<br>
-    • Au plus ${a.depasse} h au-delà des heures du contrat dans la semaine<br>
+    ${a.annu.actif?`<b>Annualisation des heures sur la saison</b><br>
+    • Salariés en CDI : objectif = nombre de semaines de la saison × heures du contrat (saison ${(()=>{const s=agSaison(iso(MON));return s?'du '+fD(s.debut)+' au '+fD(s.fin)+(s.auto?', déduite des périodes':''):'non définie';})()})<br>
+    • Chaque semaine, la cible d'un salarié = heures qui lui restent ÷ semaines restantes. Ceux qui sont en retard passent en priorité<br>
+    • Plafond : ${Math.min(+a.annu.plafond||44,LG('lgMaxSem'))} h par semaine (jamais plus que la durée maximale légale)<br>
+    • Salaire lissé sur la base du contrat, compte fait en fin de saison : au-delà de l'objectif, heures supplémentaires<br>
+    • CDD et extras : au plus ${a.depasse} h au-delà des heures du contrat dans la semaine<br>`:`• Au plus ${a.depasse} h au-delà des heures du contrat dans la semaine (annualisation désactivée)<br>`}
     • Chacun garde son poste principal autant que possible, et les heures sont réparties selon les contrats<br>
     <b>Règles légales appliquées</b> (seuils dans Params)<br>${legalRulesHtml()}`;
 }
@@ -1023,7 +1063,7 @@ function renderAgent(){
   </div>
   ${test?`<div class="card" style="padding:10px 12px;margin-bottom:10px;border-color:var(--orange)">
     <div style="font-size:12px;color:var(--orange);font-weight:700">🧪 Copie de test</div>
-    <div style="font-size:12px;color:var(--text-2);margin:4px 0 8px">Le planning, les trames et les réglages de cette copie sont séparés de la vraie appli. L'équipe et les absences sont les vraies (lecture seule ici). ${(S.simEmps||[]).length?`<b>${S.simEmps.length} équipiers de simulation</b> sont chargés (Employé 1 à ${S.simEmps.length}, 35 h, polyvalents sur 2 ou 3 postes).`:'Tu peux charger une équipe de simulation pour essayer sans vrais noms.'}</div>
+    <div style="font-size:12px;color:var(--text-2);margin:4px 0 8px">Le planning, les trames et les réglages de cette copie sont séparés de la vraie appli. L'équipe et les absences sont les vraies (lecture seule ici). ${(S.simEmps||[]).length?`<b>${S.simEmps.length} équipiers de simulation</b> sont chargés (Employé 1 à ${S.simEmps.length}, 35 h, 2 ou 3 postes chacun : 1 à 4 en CDI annualisés, 5 en CDD de mai à septembre, les suivants en CDD de juin à septembre).`:'Tu peux charger une équipe de simulation pour essayer sans vrais noms.'}</div>
     <div class="row" style="gap:6px;flex-wrap:wrap">${[4,5,16,18,20].map(n=>`<button class="btn-sec" onclick="agSimCharger(${n})">👥 ${n} équipiers de simulation</button>`).join('')}${(S.simEmps||[]).length?'<button class="btn-sec" style="color:var(--red)" onclick="agSimRetirer()">Retirer la simulation</button>':''}</div>
     ${(S.simEmps||[]).length?`<label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-2);margin-top:8px;cursor:pointer"><input type="checkbox" id="ag-simseul" ${S.simSeul!==false?'checked':''} onchange="agSimSeul(this.checked)"> Utiliser seulement l'équipe de simulation (tes vrais équipiers sont cachés dans cette copie, pas supprimés)</label>`:''}
   </div>`:''}
@@ -1048,6 +1088,7 @@ function renderAgent(){
     </div>
     <div style="font-size:11px;color:var(--muted);margin-top:6px">« Proposer » garde les créneaux déjà posés et complète. « Repartir de zéro » efface la semaine affichée avant de tout refaire. Les créneaux que personne ne peut tenir restent en 🟨 « À pourvoir ».</div>
   </div>
+  ${agCompteurHtml()}
   ${R?agRapportHtml(R):''}
   <div class="card" style="padding:10px 12px;margin-bottom:10px">
     <div style="font-size:13px;font-weight:800;color:var(--text);margin-bottom:8px">⚙️ Réglages de l'agent</div>
@@ -1057,7 +1098,11 @@ function renderAgent(){
       <label style="font-size:12px;color:var(--text-2)">« Chaud » à partir de (°C)<br>${inp('ag-chaud',a.seuilChaud,`agSet('seuilChaud',+this.value||28);renderAgent()`)}</label>
       <label style="font-size:12px;color:var(--text-2)">« Pluie » à partir de (mm)<br>${inp('ag-pluie',a.seuilPluie,`agSet('seuilPluie',+this.value||0);renderAgent()`)}</label>
       <label style="font-size:12px;color:var(--text-2)">Le soir commence à<br><input class="fc-inp" id="ag-coup" type="time" value="${m2hhmm(a.coupure)}" style="width:90px" onchange="agSet('coupure',hhmm2m(this.value));renderAgent()"></label>
-      <label style="font-size:12px;color:var(--text-2)">Heures au-delà du contrat<br>${inp('ag-dep',a.depasse,`agSet('depasse',Math.max(0,+this.value||0));renderAgent()`)}</label>
+      <label style="font-size:12px;color:var(--text-2)">Annualisation sur la saison (CDI)<br><select class="tag-select" id="ag-annu" style="width:auto;padding:5px 6px;font-size:12px" onchange="agSet('annu.actif',this.value==='1');renderAgent()"><option value="1" ${a.annu.actif?'selected':''}>Oui</option><option value="0" ${!a.annu.actif?'selected':''}>Non</option></select></label>
+      <label style="font-size:12px;color:var(--text-2)">Plafond par semaine (h)<br>${inp('ag-plaf',a.annu.plafond,`agSet('annu.plafond',Math.max(1,Math.min(48,+this.value||44)));renderAgent()`)}</label>
+      <label style="font-size:12px;color:var(--text-2)">Début de saison<br><input class="fc-inp" id="ag-sdeb" type="date" value="${a.annu.debut||''}" style="width:130px" onchange="agSet('annu.debut',this.value);renderAgent()"></label>
+      <label style="font-size:12px;color:var(--text-2)">Fin de saison<br><input class="fc-inp" id="ag-sfin" type="date" value="${a.annu.fin||''}" style="width:130px" onchange="agSet('annu.fin',this.value);renderAgent()"></label>
+      <label style="font-size:12px;color:var(--text-2)">Non annualisés : heures au-delà du contrat<br>${inp('ag-dep',a.depasse,`agSet('depasse',Math.max(0,+this.value||0));renderAgent()`)}</label>
     </div>
     <div style="font-size:12px;color:var(--text-2);margin-bottom:4px"><b>Productivité</b></div>
     <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:8px">
@@ -1094,11 +1139,32 @@ function renderAgent(){
     <div style="font-size:12px;color:var(--text-2);line-height:1.7">${agRegles()}</div>
   </div>`;
 }
+function agCompteurHtml(){
+  const a=AG();if(!a.annu.actif)return'';
+  const lundi=iso(MON),s=agSaison(lundi);if(!s)return'';
+  const emps=S.emps.filter(e=>e.actif!==false&&agAnnualise(e));
+  const PL=Math.min(+a.annu.plafond||44,LG('lgMaxSem'));
+  const nb=agNbSem(s.debut,s.fin);
+  const rows=emps.map(e=>({e,c:agCompteur(e,lundi)})).sort((x,y)=>(x.e.prenom+x.e.nom).localeCompare(y.e.prenom+y.e.nom,'fr',{numeric:true})).map(({e,c})=>{
+    const col=c.rythme>PL?'var(--red)':c.rythme<=0?'var(--green)':'var(--text)';
+    const pct=Math.max(0,Math.min(100,(c.avant+c.semaine)/c.obj*100));
+    return`<tr><td style="text-align:left">${(e.prenom+' '+e.nom).trim()}</td><td>${fNum(Math.round(c.obj))} h</td><td>${fNum(c.avant)} h</td><td>${fNum(c.semaine)} h</td>
+      <td style="min-width:90px"><div style="height:6px;background:var(--bg);border-radius:3px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--gold)"></div></div><div style="font-size:10px;color:var(--muted)">${Math.round(pct)} %</div></td>
+      <td>${fNum(Math.round(c.reste))} h</td><td>${c.semRest}</td><td style="font-weight:700;color:${col}">${c.rythme<=0?'objectif atteint':fNum(Math.round(c.rythme*10)/10)+' h/sem'}</td></tr>`;}).join('');
+  const hors=lundi>s.fin||iso(addD(MON,6))<s.debut;
+  return`<div class="card" style="padding:10px 12px;margin-bottom:10px">
+    <div style="font-size:13px;font-weight:800;color:var(--text)">⏱️ Compteur d'heures de la saison</div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:8px">Saison du ${fD(s.debut)} au ${fD(s.fin)} ${s.debut.slice(0,4)}${s.auto?' (déduite des périodes)':''} · ${fNum(Math.round(nb*10)/10)} semaines · objectif = semaines × heures du contrat · salariés en CDI${hors?' · <b>cette semaine est hors saison</b>':''}</div>
+    ${emps.length?`<div style="overflow-x:auto"><table class="ag-tab" style="width:100%;border-collapse:collapse;font-size:12px;text-align:center;min-width:600px">
+      <thead><tr style="color:var(--text-2);font-size:11px"><th style="text-align:left">Équipier</th><th>Objectif saison</th><th>Fait avant</th><th>Cette semaine</th><th>Avancement</th><th>Reste</th><th>Semaines restantes</th><th>Rythme à tenir</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">Rythme à tenir = heures restantes ÷ semaines restantes. L'agent s'en sert comme cible de la semaine, sans dépasser ${PL} h. En rouge : le rythme dépasse ${PL} h, les heures ne pourront pas toutes être rattrapées. Les semaines passées comptent si elles ont été planifiées dans l'appli : planifie les semaines dans l'ordre.</div>`:'<div style="font-size:12px;color:var(--muted)">Aucun salarié en CDI.</div>'}
+  </div>`;
+}
 function agRapportHtml(R){
   const tot=R.parJour.reduce((s,d)=>s+d.h,0),ca=R.parJour.reduce((s,d)=>s+d.ca,0),vid=R.parJour.reduce((s,d)=>s+d.vides,0);
   const pill=n=>`<span style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;border:1px solid currentColor;color:${n==='fort'?'var(--red)':n==='calme'?'var(--green)':n==='mini'?'var(--violet)':'var(--gold)'}">${AG_NIV_L[n]}</span>`;
   const jours=R.parJour.map(d=>d.ferme?`<tr><td style="text-align:left;text-transform:capitalize">${fDay(new Date(d.dk+'T12:00'))}</td><td colspan="7" style="color:var(--muted)">Fermé</td></tr>`:`<tr><td style="text-align:left;text-transform:capitalize">${fDay(new Date(d.dk+'T12:00'))}${d.jeu==='avant'?'<br><small style="color:var(--violet)">avant-saison</small>':''}</td><td>${AG_MET_I[d.met]}</td><td>${d.cov||'—'}</td><td>${pill(d.nm)}</td><td>${pill(d.ns)}</td><td>${fNum?fNum(d.h):d.h} h</td><td>${d.ca&&d.h?Math.round(d.ca/d.h)+' €':'—'}</td><td style="color:${d.vides?'var(--orange)':'var(--green)'};font-weight:700">${d.vides?'🟨 '+d.vides:'✔'}</td></tr>`).join('');
-  const emps=R.parEmp.slice().sort((x,y)=>x.nom.localeCompare(y.nom,'fr',{numeric:true})).map(e=>`<tr><td style="text-align:left">${e.nom}</td><td style="font-weight:700;color:${e.hs>e.heures?'var(--orange)':e.hs<e.heures-4?'var(--muted)':'var(--text)'}">${fNum?fNum(e.hs):e.hs} h</td><td>${e.heures} h</td><td>${e.nj}</td><td>${e.cp||'—'}</td><td>${e.warns?'⚠️ '+e.warns:'—'}</td></tr>`).join('');
+  const emps=R.parEmp.slice().sort((x,y)=>x.nom.localeCompare(y.nom,'fr',{numeric:true})).map(e=>`<tr><td style="text-align:left">${e.nom}</td><td style="font-weight:700;color:${e.hs>e.heures?'var(--orange)':e.hs<e.heures-4?'var(--muted)':'var(--text)'}">${fNum?fNum(e.hs):e.hs} h</td><td>${e.annu?`${Math.round(e.annu.fait)} / ${Math.round(e.annu.obj)} h`:e.heures+' h'}</td><td>${e.nj}</td><td>${e.cp||'—'}</td><td>${e.warns?'⚠️ '+e.warns:'—'}</td></tr>`).join('');
   const rs=R.raisons.length?`<div style="font-size:12px;color:var(--orange);font-weight:700;margin:8px 0 4px">🟨 Créneaux à pourvoir à la main</div><div style="font-size:12px;color:var(--text-2);line-height:1.6">${R.raisons.map(r=>`• ${fD(r.dk)} · ${r.poste} ${fT(r.s)}–${r.e>=1440?'24h':fT(r.e)} : ${r.pourquoi}`).join('<br>')}</div>`:'';
   return`<div class="card" id="ag-rapport" style="padding:10px 12px;margin-bottom:10px">
     <div style="font-size:13px;font-weight:800;color:var(--text)">📝 Ce que l'agent a fait</div>
@@ -1111,7 +1177,7 @@ function agRapportHtml(R){
     ${rs}
     <details style="margin-top:8px"><summary style="font-size:12px;font-weight:700;color:var(--text);cursor:pointer">👥 Heures par équipier</summary>
     <div style="overflow-x:auto"><table class="ag-tab" style="width:100%;border-collapse:collapse;font-size:12px;text-align:center;min-width:420px;margin-top:6px">
-      <thead><tr style="color:var(--text-2);font-size:11px"><th style="text-align:left">Équipier</th><th>Planifié</th><th>Contrat</th><th>Jours</th><th>Coupures</th><th>Avertissements</th></tr></thead><tbody>${emps}</tbody></table></div>
+      <thead><tr style="color:var(--text-2);font-size:11px"><th style="text-align:left">Équipier</th><th>Planifié</th><th>Saison faite / objectif<br><small>(ou contrat)</small></th><th>Jours</th><th>Coupures</th><th>Avertissements</th></tr></thead><tbody>${emps}</tbody></table></div>
     <div style="font-size:11px;color:var(--muted);margin-top:4px">Les règles bloquantes (repos, amplitude, durées, jours de repos) sont toutes respectées. Les avertissements sont les pauses de 20 min à prévoir sur les services de plus de ${LG('lgPause')} h.</div></details>
   </div>`;
 }
