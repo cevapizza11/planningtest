@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/11/2026 08:50</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/11/2026 09:10</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -644,6 +644,13 @@ function applyData(d){
 // ═══════════════════════════════════
 const AG_NIV=['mini','calme','normal','fort'];
 const AG_NIV_L={mini:'Mini',calme:'Calme',normal:'Normal',fort:'Fort'};
+const AG_NIV_AV=['mini','calme','normal'];                         // niveaux d'avant-saison (pas de « fort »)
+const AG_KEYS=['mini','calme','normal','fort','avant_mini','avant_calme','avant_normal'];
+const AG_KEY_L={mini:'🤖 Agent · Mini',calme:'🤖 Agent · Calme',normal:'🤖 Agent · Normal',fort:'🤖 Agent · Fort',avant_mini:'🤖 Avant-saison · Mini',avant_calme:'🤖 Avant-saison · Calme',avant_normal:'🤖 Avant-saison · Normal'};
+const AG_JEU_L={saison:'Saison',avant:'Avant-saison',ferme:'Fermé'};
+const AG_MOIS=['','Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+const AG_JS=['','Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
+function agKey(jeu,niv){return jeu==='avant'?'avant_'+(niv==='fort'?'normal':niv):niv;}
 const AG_MET=['chaud','beau','couvert','pluie'];
 const AG_MET_L={chaud:'☀️🔥 Beau et chaud',beau:'☀️ Beau',couvert:'☁️ Couvert',pluie:'🌧️ Pluie'};
 const AG_MET_I={chaud:'☀️🔥',beau:'☀️',couvert:'☁️',pluie:'🌧️'};
@@ -654,15 +661,21 @@ const AG_DEF={
   coupure:17*60,                                   // un créneau qui commence avant cette heure appartient au midi
   midi:{calme:80,normal:150,fort:220},             // couverts du midi à partir desquels on passe en calme / normal / fort (en dessous : mini)
   soir:{calme:120,normal:240,fort:340},            // couverts du soir à partir desquels on passe en calme / normal / fort
+  avMidi:{calme:30,normal:70},                     // avant-saison : couverts du midi pour passer en calme / normal
+  avSoir:{calme:45,normal:100},                    // avant-saison : couverts du soir pour passer en calme / normal
   prodMin:110,                                     // CA minimum par heure d'équipier (0 = pas de contrôle)
   prodMode:'jour',                                 // contrôle de la productivité sur la journée entière ou sur chaque service
   depasse:4,                                       // heures possibles au-delà du contrat dans la semaine
-  trames:{mini:'',calme:'',normal:'',fort:''},
+  trames:{},
+  // Périodes : jeu de trames et jours d'ouverture de chaque mois (1 = lundi … 7 = dimanche)
+  periodes:{1:{jeu:'ferme',jours:[]},2:{jeu:'ferme',jours:[]},3:{jeu:'avant',jours:[5,6,7]},4:{jeu:'avant',jours:[3,4,5,6,7]},
+    5:{jeu:'avant',jours:[1,2,3,4,5,6,7]},6:{jeu:'saison',jours:[1,2,3,4,5,6,7]},7:{jeu:'saison',jours:[1,2,3,4,5,6,7]},8:{jeu:'saison',jours:[1,2,3,4,5,6,7]},
+    9:{jeu:'saison',jours:[1,2,3,4,5,6,7]},10:{jeu:'avant',jours:[3,4,5,6,7]},11:{jeu:'ferme',jours:[]},12:{jeu:'ferme',jours:[]}},
   lat:43.18,lon:3.19,lieu:'Saint-Pierre-la-Mer'
 };
 function AG(){
   const a=S.par.agent||{};
-  return{...AG_DEF,...a,split:{...AG_DEF.split,...(a.split||{})},midi:{...AG_DEF.midi,...(a.midi||{})},soir:{...AG_DEF.soir,...(a.soir||{})},trames:{...AG_DEF.trames,...(a.trames||{})}};
+  return{...AG_DEF,...a,split:{...AG_DEF.split,...(a.split||{})},midi:{...AG_DEF.midi,...(a.midi||{})},soir:{...AG_DEF.soir,...(a.soir||{})},avMidi:{...AG_DEF.avMidi,...(a.avMidi||{})},avSoir:{...AG_DEF.avSoir,...(a.avSoir||{})},trames:{...AG_DEF.trames,...(a.trames||{})},periodes:{...AG_DEF.periodes,...(a.periodes||{})}};
 }
 function agSet(path,val){
   const a=AG();const ks=path.split('.');let o=a;
@@ -695,21 +708,32 @@ function agMeteoAuto(dk){
 }
 
 // ── Lecture d'une journée : couverts, météo, répartition, niveaux ──
-function agHeuresServ(niv,serv,dk){
-  const a=AG(),k=JK[new Date(dk+'T12:00').getDay()],tr=agTrame(niv);
-  const sl=tr?(tr.jours[k]||[]).map(x=>[x.poste,x.s,x.e]):AG_TRAMES_DEF[niv];
+function agPeriode(dk){
+  const a=AG(),d=new Date(dk+'T12:00'),p=a.periodes[d.getMonth()+1]||{jeu:'saison',jours:[1,2,3,4,5,6,7]};
+  const ov=(S.agOuvert||{})[dk];
+  const ouvert=ov!==undefined?ov:(p.jeu!=='ferme'&&(p.jours||[]).includes(d.getDay()||7));
+  return{jeu:p.jeu==='ferme'?'avant':p.jeu,jeuMois:p.jeu,ouvert,force:ov!==undefined};
+}
+function agHeuresServ(key,serv,dk){
+  const a=AG(),k=JK[new Date(dk+'T12:00').getDay()],tr=agTrame(key);
+  const sl=tr?(tr.jours[k]||[]).map(x=>[x.poste,x.s,x.e]):AG_TRAMES_DEF[key];
   return sl.filter(x=>serv==='midi'?x[1]<a.coupure:x[1]>=a.coupure).reduce((h,x)=>h+(x[2]-x[1])/60,0);
 }
 function agJour(dk){
-  const a=AG(),f=S.fc[dk]||{},cov=getTrans(f),ca=cov?(+f.ca||0):0;
+  const a=AG(),f=S.fc[dk]||{},P=agPeriode(dk);
   const metAuto=agMeteoAuto(dk),met=(S.agMeteo||{})[dk]||metAuto||'beau';
+  const base={dk,jeu:P.jeu,jeuMois:P.jeuMois,ouvert:P.ouvert,ouvForce:P.force,met,metAuto,metManuel:!!(S.agMeteo||{})[dk]};
+  if(!P.ouvert)return{...base,ferme:true,cov:0,ca:0,pct:+a.split[met],midi:0,soir:0,nm:null,ns:null,HM:0,HS:0,prodM:0,prodS:0,prodJ:0,ko:false,sansCA:false};
+  const cov=getTrans(f),ca=cov?(+f.ca||0):0;
   const pct=+a.split[met];
   const midi=Math.round(cov*pct/100),soir=cov-midi,caM=ca*pct/100,caS=ca-caM;
-  const lv=(n,t)=>!cov?'normal':n>=t.fort?'fort':n>=t.normal?'normal':n>=t.calme?'calme':'mini';
-  const cM=lv(midi,a.midi),cS=lv(soir,a.soir);
+  const NV=P.jeu==='avant'?AG_NIV_AV:AG_NIV;
+  const lv=(n,t)=>{const v=!cov?'normal':n>=t.fort?'fort':n>=t.normal?'normal':n>=t.calme?'calme':'mini';return NV.includes(v)?v:NV[NV.length-1];};
+  const av=P.jeu==='avant',tM=av?{...a.avMidi,fort:1e9}:a.midi,tS=av?{...a.avSoir,fort:1e9}:a.soir;
+  const cM=lv(midi,tM),cS=lv(soir,tS);
   // Productivité : on baisse le niveau tant que le CA par heure d'équipier reste sous le minimum
-  let iM=AG_NIV.indexOf(cM),iS=AG_NIV.indexOf(cS);
-  const hM=i=>agHeuresServ(AG_NIV[i],'midi',dk),hS=i=>agHeuresServ(AG_NIV[i],'soir',dk);
+  let iM=NV.indexOf(cM),iS=NV.indexOf(cS);
+  const hM=i=>agHeuresServ(agKey(P.jeu,NV[i]),'midi',dk),hS=i=>agHeuresServ(agKey(P.jeu,NV[i]),'soir',dk);
   const pr=(c,h)=>h?c/h:Infinity;
   if(a.prodMin>0&&cov){
     if(a.prodMode==='service'){
@@ -722,13 +746,20 @@ function agJour(dk){
     }
   }
   const ov=(S.agNiv||{})[dk]||{};
-  const nm=ov.midi||AG_NIV[iM],ns=ov.soir||AG_NIV[iS];
-  const HM=agHeuresServ(nm,'midi',dk),HS=agHeuresServ(ns,'soir',dk);
+  const nm=(ov.midi&&NV.includes(ov.midi))?ov.midi:NV[iM],ns=(ov.soir&&NV.includes(ov.soir))?ov.soir:NV[iS];
+  const HM=agHeuresServ(agKey(P.jeu,nm),'midi',dk),HS=agHeuresServ(agKey(P.jeu,ns),'soir',dk);
   const prodM=HM?caM/HM:0,prodS=HS?caS/HS:0,prodJ=HM+HS?ca/(HM+HS):0;
   const ko=a.prodMin>0&&cov?(a.prodMode==='service'?(prodM<a.prodMin||prodS<a.prodMin):prodJ<a.prodMin):false;
-  return{dk,cov,ca,met,metAuto,metManuel:!!(S.agMeteo||{})[dk],pct,midi,soir,caM,caS,
-    nm,ns,nmAuto:AG_NIV[iM],nsAuto:AG_NIV[iS],nmCouv:cM,nsCouv:cS,baisseM:AG_NIV.indexOf(cM)>iM,baisseS:AG_NIV.indexOf(cS)>iS,
+  return{...base,cov,ca,pct,midi,soir,caM,caS,NV,
+    nm,ns,nmAuto:NV[iM],nsAuto:NV[iS],nmCouv:cM,nsCouv:cS,baisseM:NV.indexOf(cM)>iM,baisseS:NV.indexOf(cS)>iS,
     HM,HS,prodM,prodS,prodJ,ko,sansCA:!cov};
+}
+function agSetOuvert(dk,v){if(!S.agOuvert)S.agOuvert={};if(v==='')delete S.agOuvert[dk];else S.agOuvert[dk]=v==='1';autoSave();renderAgent();}
+function agSetPeriode(m,champ,v){
+  const a=AG(),p={...a.periodes[m]};
+  if(champ==='jeu')p.jeu=v;
+  else{const j=+champ,l=new Set(p.jours||[]);if(v)l.add(j);else l.delete(j);p.jours=[...l].sort();}
+  a.periodes={...a.periodes,[m]:p};S.par.agent=a;autoSave();renderAgent();
 }
 function agSetMeteo(dk,v){if(!S.agMeteo)S.agMeteo={};if(v)S.agMeteo[dk]=v;else delete S.agMeteo[dk];autoSave();renderAgent();}
 function agSetNiv(dk,serv,v){if(!S.agNiv)S.agNiv={};const o=S.agNiv[dk]||{};if(v)o[serv]=v;else delete o[serv];S.agNiv[dk]=o;autoSave();renderAgent();}
@@ -740,6 +771,12 @@ function agSetCouverts(dk,v){
 
 // ── Trames de l'agent (créneaux modifiables dans l'onglet Trames) ──
 const AG_TRAMES_DEF={
+  avant_mini:[['Moule',630,870],['Salle',660,900],
+        ['Moule',1110,1380],['Salle',1110,1410]],
+  avant_calme:[['Moule',630,870],['Frite',660,870],['Salle',660,900],
+        ['Moule',1110,1380],['Frite',1110,1380],['Salle',1110,1410]],
+  avant_normal:[['Moule',630,870],['Frite',660,870],['Salle',660,900],['Bar',690,900],
+        ['Moule',1110,1380],['Frite',1110,1380],['Salle',1110,1410],['Bar',1110,1380]],
   mini:[['Moule',660,900],['Frite',660,900],['Salle',690,900],
         ['Moule',1110,1410],['Frite',1110,1380],['Salle',1110,1440]],
   calme:[['Moule',570,1020],['Frite',570,1020],['Bar',690,1020],['Moule',690,870],['Frite',720,870],['Salle',690,870],['Salle',720,870],
@@ -749,18 +786,18 @@ const AG_TRAMES_DEF={
   fort:[['Moule',570,1020],['Frite',570,1020],['Frite',570,870],['Salle',570,870],['Moule',690,870],['Bar',690,1020],['Salle',690,1020],['Bar',720,870],['Frite',720,870],['Salle',720,870],['Plonge',720,870],
         ['Moule',1020,1440],['Frite',1020,1440],['Bar',1020,1380],['Salle',1020,1440],['Moule',1110,1380],['Frite',1110,1380],['Frite',1140,1380],['Bar',1110,1380],['Salle',1110,1380],['Salle',1140,1440],['Plonge',1140,1440]]
 };
-function agTrame(niv){
+function agTrame(key){
   const a=AG(),ts=getTrames();
-  return ts.find(t=>t.id===a.trames[niv])||ts.find(t=>t.agent===niv)||null;
+  return ts.find(t=>t.id===a.trames[key])||ts.find(t=>t.agent===key)||null;
 }
 function agCreerTrames(force){
   const a=AG();let n=0;
-  AG_NIV.forEach(niv=>{
+  AG_KEYS.forEach(niv=>{
     if(agTrame(niv)&&!force)return;
     const jours={};
     DISPO_JOURS.forEach(j=>{jours[j.k]=AG_TRAMES_DEF[niv].map(([p,s,e])=>({id:uid(),poste:pidOr(p),s,e}));});
     const old=agTrame(niv);
-    const tr={id:old?old.id:uid(),nom:'🤖 Agent · '+AG_NIV_L[niv],agent:niv,jours};
+    const tr={id:old?old.id:uid(),nom:old?old.nom:AG_KEY_L[niv],agent:niv,jours};
     if(old)S.trames[S.trames.indexOf(old)]=tr;else getTrames().push(tr);
     a.trames[niv]=tr.id;n++;
   });
@@ -769,7 +806,8 @@ function agCreerTrames(force){
 }
 function agSlotsJour(dk,J){
   const a=AG(),k=JK[new Date(dk+'T12:00').getDay()];
-  const tm=agTrame(J.nm),ts=agTrame(J.ns);
+  if(J.ferme)return[];
+  const tm=agTrame(agKey(J.jeu,J.nm)),ts=agTrame(agKey(J.jeu,J.ns));
   const midi=tm?daySlots(tm,k).filter(sl=>sl.s<a.coupure):[];
   const soir=ts?daySlots(ts,k).filter(sl=>sl.s>=a.coupure):[];
   return[...midi.map(sl=>({...sl,serv:'midi'})),...soir.map(sl=>({...sl,serv:'soir'}))];
@@ -869,7 +907,7 @@ function agProposer(mode){
     const parJour=dks.map(dk=>{
       const J=jours[dk],h=Object.values(S.plan[dk]).reduce((s,l)=>s+l.reduce((ss,x)=>ss+x.e-x.s,0),0)/60;
       const ca=+(S.fc[dk]||{}).ca||0;
-      return{dk,cov:J.cov,met:J.met,nm:J.nm,ns:J.ns,h,ca,vides:S.open[dk].length,demande:slotsByDay[dk].length+(mode!=='zero'?0:0)};
+      return{dk,cov:J.cov,met:J.met,nm:J.nm,ns:J.ns,ferme:!!J.ferme,jeu:J.jeu,h,ca,vides:S.open[dk].length,demande:slotsByDay[dk].length+(mode!=='zero'?0:0)};
     });
     const parEmp=R.emps.map(e=>{
       const hs=dks.reduce((s,dk)=>s+shifts(dk,e.id).reduce((ss,x)=>ss+x.e-x.s,0),0)/60;
@@ -930,8 +968,8 @@ function agRegles(){
     • ${AG_MET_L.pluie} : ${a.split.pluie} % / ${100-a.split.pluie} % — ${a.seuilPluie} mm de pluie ou plus dans la journée<br>
     • Météo lue automatiquement pour ${a.lieu} (16 jours à l'avance), modifiable jour par jour. Sans prévision : « beau ».<br>
     <b>Niveau de chaque service</b><br>
-    • Midi : mini sous ${a.midi.calme} couverts, calme de ${a.midi.calme} à ${a.midi.normal-1}, normal de ${a.midi.normal} à ${a.midi.fort-1}, fort à partir de ${a.midi.fort}<br>
-    • Soir : mini sous ${a.soir.calme} couverts, calme de ${a.soir.calme} à ${a.soir.normal-1}, normal de ${a.soir.normal} à ${a.soir.fort-1}, fort à partir de ${a.soir.fort}<br>
+    • Saison, midi : mini sous ${a.midi.calme} couverts, calme de ${a.midi.calme} à ${a.midi.normal-1}, normal de ${a.midi.normal} à ${a.midi.fort-1}, fort à partir de ${a.midi.fort}<br>
+    • Saison, soir : mini sous ${a.soir.calme} couverts, calme de ${a.soir.calme} à ${a.soir.normal-1}, normal de ${a.soir.normal} à ${a.soir.fort-1}, fort à partir de ${a.soir.fort}<br>
     <b>Productivité</b><br>
     • ${a.prodMin>0?`Au moins ${a.prodMin} € de CA prévu par heure d'équipier, contrôlé ${a.prodMode==='service'?'sur chaque service (midi et soir séparément)':'sur la journée entière'}`:'Contrôle de productivité désactivé (minimum à 0)'}<br>
     • Si le minimum n'est pas tenu, l'agent baisse le niveau${a.prodMode==='service'?' du service concerné':' du service le moins productif'}, d'un cran à la fois, jusqu'à le tenir ou jusqu'au niveau mini<br>
@@ -939,7 +977,14 @@ function agRegles(){
     • Heures comptées : tous les créneaux de la trame du service, mise en place et creux compris. CA du service = CA du jour × part du midi ou du soir<br>
     • Jour sans couverts prévus : niveau normal par défaut<br>
     • Un créneau qui commence avant ${fT(a.coupure)} appartient au midi, les autres au soir<br>
-    • Créneaux pris dans les trames : mini = ${tn('mini')}, calme = ${tn('calme')}, normal = ${tn('normal')}, fort = ${tn('fort')}<br>
+    • Saison : créneaux pris dans ${AG_NIV.map(n=>tn(n)).join(', ')}<br>
+    <b>Périodes</b><br>
+    ${[3,4,5,6,7,8,9,10,11,12,1,2].map(m=>{const p=a.periodes[m];return`• ${AG_MOIS[m]} : ${p.jeu==='ferme'||!(p.jours||[]).length?'fermé':AG_JEU_L[p.jeu]+', ouvert '+((p.jours||[]).length===7?'tous les jours':(p.jours||[]).map(j=>AG_JS[j].toLowerCase()).join(', '))}`;}).join('<br>')}<br>
+    • Avant-saison, midi : mini sous ${a.avMidi.calme} couverts, calme de ${a.avMidi.calme} à ${a.avMidi.normal-1}, normal à partir de ${a.avMidi.normal}<br>
+    • Avant-saison, soir : mini sous ${a.avSoir.calme} couverts, calme de ${a.avSoir.calme} à ${a.avSoir.normal-1}, normal à partir de ${a.avSoir.normal}<br>
+    • Avant-saison : 3 niveaux seulement (mini, calme, normal), créneaux pris dans ${AG_NIV_AV.map(n=>tn('avant_'+n)).join(', ')}<br>
+    • Avant-saison : les trames sont faites pour tes 4 salariés, avec toi sur place toute la journée (creux de l'après-midi, bar, caisse). Tu n'es pas placé par l'agent et tes heures ne comptent pas dans la productivité<br>
+    • Jour fermé : aucun créneau. Un jour précis peut être ouvert ou fermé à la main dans le tableau<br>
     <b>Placement des équipiers</b><br>
     • Seulement sur un poste que l'équipier sait tenir, dans ses disponibilités, hors absences et dans sa période de contrat<br>
     • Au plus ${a.depasse} h au-delà des heures du contrat dans la semaine<br>
@@ -955,9 +1000,12 @@ function renderAgent(){
   const lignes=J.map(j=>{
     const d=new Date(j.dk+'T12:00'),m=METEO.jours[j.dk];
     const metOpts=`<option value="">${j.metAuto?'Auto : '+AG_MET_I[j.metAuto]:'Auto : sans prévision'}</option>`+AG_MET.map(k=>`<option value="${k}" ${j.metManuel&&j.met===k?'selected':''}>${AG_MET_L[k]}</option>`).join('');
-    const nivOpts=(serv,auto,cur)=>`<option value="">Auto : ${AG_NIV_L[auto]}</option>`+AG_NIV.map(k=>`<option value="${k}" ${((S.agNiv||{})[j.dk]||{})[serv]===k?'selected':''}>${AG_NIV_L[k]}</option>`).join('');
+    const ouvSel=`<select class="tag-select" id="ag-ouv-${j.dk}" style="width:auto;padding:3px 4px;font-size:11px" onchange="agSetOuvert('${j.dk}',this.value)"><option value="">${j.ouvForce?'Auto':'Auto : '+(j.ouvert?'ouvert':'fermé')}</option><option value="1" ${j.ouvForce&&j.ouvert?'selected':''}>Ouvert</option><option value="0" ${j.ouvForce&&!j.ouvert?'selected':''}>Fermé</option></select>`;
+    const jourTd=`<td style="text-align:left;white-space:nowrap;text-transform:capitalize"><b>${fDay(d)}</b><div style="font-size:10px;color:${j.ferme?'var(--muted)':j.jeu==='avant'?'var(--violet)':'var(--gold)'};text-transform:none">${j.ferme?'Fermé':AG_JEU_L[j.jeu]}</div>${ouvSel}</td>`;
+    if(j.ferme)return`<tr style="opacity:.6">${jourTd}<td colspan="6" style="color:var(--muted)">Fermé ce jour-là : l'agent ne pose aucun créneau</td></tr>`;
+    const nivOpts=(serv,auto,cur)=>`<option value="">Auto : ${AG_NIV_L[auto]}</option>`+(j.NV||AG_NIV).map(k=>`<option value="${k}" ${((S.agNiv||{})[j.dk]||{})[serv]===k?'selected':''}>${AG_NIV_L[k]}</option>`).join('');
     return`<tr>
-      <td style="text-align:left;white-space:nowrap;text-transform:capitalize"><b>${fDay(d)}</b></td>
+      ${jourTd}
       <td><input class="fc-inp" id="ag-cov-${j.dk}" type="number" min="0" value="${j.cov||''}" placeholder="?" onchange="agSetCouverts('${j.dk}',this.value)"></td>
       <td style="white-space:nowrap">${sel(j.met,metOpts,`agSetMeteo('${j.dk}',this.value)`)}<div style="font-size:10px;color:var(--muted)">${m?Math.round(m.tmax)+' °C · '+(+m.pluie||0).toFixed(1)+' mm':''}</div></td>
       <td style="white-space:nowrap"><b>${j.pct} %</b> / ${100-j.pct} %</td>
@@ -965,7 +1013,7 @@ function renderAgent(){
       <td><div style="display:flex;gap:6px;align-items:center;justify-content:center"><b style="min-width:28px">${j.sansCA?'—':j.soir}</b>${sel(j.ns,nivOpts('soir',j.nsAuto),`agSetNiv('${j.dk}','soir',this.value)`)}</div>${agProdTag(j,'soir')}</td>
       <td style="white-space:nowrap">${j.sansCA?'—':`<b style="color:${j.ko?'var(--red)':'var(--green)'}">${Math.round(j.prodJ)} €/h</b><div style="font-size:10px;color:var(--muted)">${fNum(j.HM+j.HS)} h prévues</div>`}</td>
     </tr>`;}).join('');
-  const sansCA=J.filter(j=>j.sansCA).length;
+  const sansCA=J.filter(j=>j.sansCA&&!j.ferme).length;
   const R=S.agRapport&&S.agRapport.semaine===iso(MON)?S.agRapport:null;
   const inp=(id,v,on,w)=>`<input class="fc-inp" id="${id}" type="number" value="${v}" style="width:${w||60}px" onchange="${on}">`;
   el.innerHTML=`
@@ -976,7 +1024,7 @@ function renderAgent(){
   ${test?`<div class="card" style="padding:10px 12px;margin-bottom:10px;border-color:var(--orange)">
     <div style="font-size:12px;color:var(--orange);font-weight:700">🧪 Copie de test</div>
     <div style="font-size:12px;color:var(--text-2);margin:4px 0 8px">Le planning, les trames et les réglages de cette copie sont séparés de la vraie appli. L'équipe et les absences sont les vraies (lecture seule ici). ${(S.simEmps||[]).length?`<b>${S.simEmps.length} équipiers de simulation</b> sont chargés (Employé 1 à ${S.simEmps.length}, 35 h, polyvalents sur 2 ou 3 postes).`:'Tu peux charger une équipe de simulation pour essayer sans vrais noms.'}</div>
-    <div class="row" style="gap:6px;flex-wrap:wrap">${[16,18,20].map(n=>`<button class="btn-sec" onclick="agSimCharger(${n})">👥 ${n} équipiers de simulation</button>`).join('')}${(S.simEmps||[]).length?'<button class="btn-sec" style="color:var(--red)" onclick="agSimRetirer()">Retirer la simulation</button>':''}</div>
+    <div class="row" style="gap:6px;flex-wrap:wrap">${[4,5,16,18,20].map(n=>`<button class="btn-sec" onclick="agSimCharger(${n})">👥 ${n} équipiers de simulation</button>`).join('')}${(S.simEmps||[]).length?'<button class="btn-sec" style="color:var(--red)" onclick="agSimRetirer()">Retirer la simulation</button>':''}</div>
     ${(S.simEmps||[]).length?`<label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-2);margin-top:8px;cursor:pointer"><input type="checkbox" id="ag-simseul" ${S.simSeul!==false?'checked':''} onchange="agSimSeul(this.checked)"> Utiliser seulement l'équipe de simulation (tes vrais équipiers sont cachés dans cette copie, pas supprimés)</label>`:''}
   </div>`:''}
   <div class="card" style="padding:10px 12px;margin-bottom:10px">
@@ -1016,7 +1064,7 @@ function renderAgent(){
       <label style="font-size:12px;color:var(--text-2)">CA minimum par heure d'équipier (€)<br>${inp('ag-prod',a.prodMin,`agSet('prodMin',Math.max(0,+this.value||0));renderAgent()`,70)}</label>
       <label style="font-size:12px;color:var(--text-2)">Contrôle<br><select class="tag-select" id="ag-pmode" style="width:auto;padding:5px 6px;font-size:12px" onchange="agSet('prodMode',this.value);renderAgent()"><option value="jour" ${a.prodMode!=='service'?'selected':''}>sur la journée entière</option><option value="service" ${a.prodMode==='service'?'selected':''}>sur chaque service</option></select></label>
     </div>
-    <div style="font-size:12px;color:var(--text-2);margin-bottom:4px"><b>Seuils de couverts</b> (à partir de…)</div>
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:4px"><b>Seuils de couverts en saison</b> (à partir de…)</div>
     <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:8px">
       <label style="font-size:12px;color:var(--text-2)">Midi calme<br>${inp('ag-mc',a.midi.calme,`agSet('midi.calme',+this.value||0);renderAgent()`)}</label>
       <label style="font-size:12px;color:var(--text-2)">Midi normal<br>${inp('ag-mn',a.midi.normal,`agSet('midi.normal',+this.value||0);renderAgent()`)}</label>
@@ -1025,10 +1073,22 @@ function renderAgent(){
       <label style="font-size:12px;color:var(--text-2)">Soir normal<br>${inp('ag-sn',a.soir.normal,`agSet('soir.normal',+this.value||0);renderAgent()`)}</label>
       <label style="font-size:12px;color:var(--text-2)">Soir fort<br>${inp('ag-sf',a.soir.fort,`agSet('soir.fort',+this.value||0);renderAgent()`)}</label>
     </div>
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:4px"><b>Seuils de couverts en avant-saison</b> (à partir de…)</div>
+    <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <label style="font-size:12px;color:var(--text-2)">Midi calme<br>${inp('ag-amc',a.avMidi.calme,`agSet('avMidi.calme',+this.value||0);renderAgent()`)}</label>
+      <label style="font-size:12px;color:var(--text-2)">Midi normal<br>${inp('ag-amn',a.avMidi.normal,`agSet('avMidi.normal',+this.value||0);renderAgent()`)}</label>
+      <label style="font-size:12px;color:var(--text-2)">Soir calme<br>${inp('ag-asc',a.avSoir.calme,`agSet('avSoir.calme',+this.value||0);renderAgent()`)}</label>
+      <label style="font-size:12px;color:var(--text-2)">Soir normal<br>${inp('ag-asn',a.avSoir.normal,`agSet('avSoir.normal',+this.value||0);renderAgent()`)}</label>
+    </div>
+    <div style="font-size:12px;color:var(--text-2);margin-bottom:4px"><b>Périodes et jours d'ouverture</b> (on peut aussi ouvrir ou fermer un jour précis dans le tableau du haut)</div>
+    <div style="overflow-x:auto;margin-bottom:10px"><table class="ag-tab" style="border-collapse:collapse;font-size:12px;text-align:center;min-width:520px">
+      <thead><tr style="color:var(--text-2);font-size:11px"><th style="text-align:left">Mois</th><th>Trames</th>${AG_JS.slice(1).map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>
+      ${[3,4,5,6,7,8,9,10,11,12,1,2].map(m=>{const p=a.periodes[m];return`<tr><td style="text-align:left">${AG_MOIS[m]}</td><td><select class="tag-select" id="ag-per-${m}" style="width:auto;padding:3px 5px;font-size:11px" onchange="agSetPeriode(${m},'jeu',this.value)">${['ferme','avant','saison'].map(k=>`<option value="${k}" ${p.jeu===k?'selected':''}>${AG_JEU_L[k]}</option>`).join('')}</select></td>${[1,2,3,4,5,6,7].map(j=>`<td><input type="checkbox" id="ag-per-${m}-${j}" ${p.jeu==='ferme'?'disabled':''} ${(p.jours||[]).includes(j)&&p.jeu!=='ferme'?'checked':''} onchange="agSetPeriode(${m},${j},this.checked)"></td>`).join('')}</tr>`;}).join('')}
+    </tbody></table></div>
     <div style="font-size:12px;color:var(--text-2);margin-bottom:4px"><b>Créneaux de chaque niveau</b> : horaires et postes se modifient dans l'onglet 📐 Trames</div>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:10px">
-      ${AG_NIV.map(n=>{const t=agTrame(n);return`<button class="btn-sec" onclick="${t?`_trameId='${t.id}';showTab('trames')`:`agCreerTrames(false);renderAgent()`}">${t?'✏️ '+t.nom:'＋ Créer la trame '+AG_NIV_L[n]}</button>`;}).join('')}
-      <button class="btn-sec" style="color:var(--red)" onclick="if(confirm('Remettre les 4 trames de l\\'agent à leurs créneaux d\\'origine ?')){agCreerTrames(true);renderAgent();}">↺ Trames d'origine</button>
+      ${AG_KEYS.map(n=>{const t=agTrame(n);return`<button class="btn-sec" onclick="${t?`_trameId='${t.id}';showTab('trames')`:`agCreerTrames(false);renderAgent()`}">${t?'✏️ '+t.nom:'＋ Créer '+AG_KEY_L[n]}</button>`;}).join('')}
+      <button class="btn-sec" style="color:var(--red)" onclick="if(confirm('Remettre les 7 trames de l\\'agent à leurs créneaux d\\'origine ?')){agCreerTrames(true);renderAgent();}">↺ Trames d'origine</button>
     </div>
     <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:4px">📋 Toutes les règles actives</div>
     <div style="font-size:12px;color:var(--text-2);line-height:1.7">${agRegles()}</div>
@@ -1037,7 +1097,7 @@ function renderAgent(){
 function agRapportHtml(R){
   const tot=R.parJour.reduce((s,d)=>s+d.h,0),ca=R.parJour.reduce((s,d)=>s+d.ca,0),vid=R.parJour.reduce((s,d)=>s+d.vides,0);
   const pill=n=>`<span style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;border:1px solid currentColor;color:${n==='fort'?'var(--red)':n==='calme'?'var(--green)':n==='mini'?'var(--violet)':'var(--gold)'}">${AG_NIV_L[n]}</span>`;
-  const jours=R.parJour.map(d=>`<tr><td style="text-align:left;text-transform:capitalize">${fDay(new Date(d.dk+'T12:00'))}</td><td>${AG_MET_I[d.met]}</td><td>${d.cov||'—'}</td><td>${pill(d.nm)}</td><td>${pill(d.ns)}</td><td>${fNum?fNum(d.h):d.h} h</td><td>${d.ca&&d.h?Math.round(d.ca/d.h)+' €':'—'}</td><td style="color:${d.vides?'var(--orange)':'var(--green)'};font-weight:700">${d.vides?'🟨 '+d.vides:'✔'}</td></tr>`).join('');
+  const jours=R.parJour.map(d=>d.ferme?`<tr><td style="text-align:left;text-transform:capitalize">${fDay(new Date(d.dk+'T12:00'))}</td><td colspan="7" style="color:var(--muted)">Fermé</td></tr>`:`<tr><td style="text-align:left;text-transform:capitalize">${fDay(new Date(d.dk+'T12:00'))}${d.jeu==='avant'?'<br><small style="color:var(--violet)">avant-saison</small>':''}</td><td>${AG_MET_I[d.met]}</td><td>${d.cov||'—'}</td><td>${pill(d.nm)}</td><td>${pill(d.ns)}</td><td>${fNum?fNum(d.h):d.h} h</td><td>${d.ca&&d.h?Math.round(d.ca/d.h)+' €':'—'}</td><td style="color:${d.vides?'var(--orange)':'var(--green)'};font-weight:700">${d.vides?'🟨 '+d.vides:'✔'}</td></tr>`).join('');
   const emps=R.parEmp.slice().sort((x,y)=>x.nom.localeCompare(y.nom,'fr',{numeric:true})).map(e=>`<tr><td style="text-align:left">${e.nom}</td><td style="font-weight:700;color:${e.hs>e.heures?'var(--orange)':e.hs<e.heures-4?'var(--muted)':'var(--text)'}">${fNum?fNum(e.hs):e.hs} h</td><td>${e.heures} h</td><td>${e.nj}</td><td>${e.cp||'—'}</td><td>${e.warns?'⚠️ '+e.warns:'—'}</td></tr>`).join('');
   const rs=R.raisons.length?`<div style="font-size:12px;color:var(--orange);font-weight:700;margin:8px 0 4px">🟨 Créneaux à pourvoir à la main</div><div style="font-size:12px;color:var(--text-2);line-height:1.6">${R.raisons.map(r=>`• ${fD(r.dk)} · ${r.poste} ${fT(r.s)}–${r.e>=1440?'24h':fT(r.e)} : ${r.pourquoi}`).join('<br>')}</div>`:'';
   return`<div class="card" id="ag-rapport" style="padding:10px 12px;margin-bottom:10px">
