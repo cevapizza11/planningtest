@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/11/2026 08:45</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/11/2026 08:50</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -355,7 +355,7 @@ let S={
   postesConfig:[...DEFAULT_POSTES],
   trames:[],
   open:{},
-  agMeteo:{},agNiv:{},agRapport:null,simEmps:[]
+  agMeteo:{},agNiv:{},agRapport:null,simEmps:[],simSeul:true
 };
 let MON=monday(new Date()),SEL=iso(new Date()),curTab='planning';
 let saveT=null,DRAG=null,_unsub=null,_unsubEmps=null,_unsubTemplates=null,_rhEmpTab='identite';
@@ -626,6 +626,7 @@ function applyData(d){
   if(d.agMeteo)S.agMeteo=d.agMeteo;
   if(d.agNiv)S.agNiv=d.agNiv;
   if(d.agRapport!==undefined)S.agRapport=d.agRapport;
+  if(d.simSeul!==undefined)S.simSeul=d.simSeul;
   if(Array.isArray(d.simEmps)){S.simEmps=d.simEmps;agSimMerge();}
   if(d.plan){
     const np={};
@@ -907,7 +908,10 @@ function agSimMerge(){
   S.emps=S.emps.filter(e=>!e._sim);
   S.simEmps.forEach(x=>S.emps.push({id:x.id,prenom:x.prenom,nom:x.nom,postes:x.postes,heures:x.heures,actif:true,_sim:true,_name:x.prenom+' '+x.nom,_contractType:'CDI',
     contractStart:null,contractEnd:null,dispo:{},dispoH:null,dispoSet:false,dispoNotes:'',phone:'',email:'',address:'',nir:'',cpReport:0}));
+  // Pendant la simulation, on peut masquer les vrais équipiers (ils ne sont pas supprimés, juste cachés dans cette copie)
+  if(S.simSeul!==false&&S.simEmps.length)S.emps=S.emps.filter(e=>e._sim);
 }
+function agSimSeul(v){S.simSeul=v;rebuildEmps();autoSave();renderAgent();}
 function agEstSim(id){return String(id||'').startsWith('sim_');}
 function agBloqueSim(id){if(agEstSim(id)){alert('Équipier de simulation : il n\'existe que dans la copie de test, sa fiche ne peut pas être modifiée.');return true;}return false;}
 
@@ -973,6 +977,7 @@ function renderAgent(){
     <div style="font-size:12px;color:var(--orange);font-weight:700">🧪 Copie de test</div>
     <div style="font-size:12px;color:var(--text-2);margin:4px 0 8px">Le planning, les trames et les réglages de cette copie sont séparés de la vraie appli. L'équipe et les absences sont les vraies (lecture seule ici). ${(S.simEmps||[]).length?`<b>${S.simEmps.length} équipiers de simulation</b> sont chargés (Employé 1 à ${S.simEmps.length}, 35 h, polyvalents sur 2 ou 3 postes).`:'Tu peux charger une équipe de simulation pour essayer sans vrais noms.'}</div>
     <div class="row" style="gap:6px;flex-wrap:wrap">${[16,18,20].map(n=>`<button class="btn-sec" onclick="agSimCharger(${n})">👥 ${n} équipiers de simulation</button>`).join('')}${(S.simEmps||[]).length?'<button class="btn-sec" style="color:var(--red)" onclick="agSimRetirer()">Retirer la simulation</button>':''}</div>
+    ${(S.simEmps||[]).length?`<label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-2);margin-top:8px;cursor:pointer"><input type="checkbox" id="ag-simseul" ${S.simSeul!==false?'checked':''} onchange="agSimSeul(this.checked)"> Utiliser seulement l'équipe de simulation (tes vrais équipiers sont cachés dans cette copie, pas supprimés)</label>`:''}
   </div>`:''}
   <div class="card" style="padding:10px 12px;margin-bottom:10px">
     <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
