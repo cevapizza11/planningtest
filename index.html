@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/12/2026 12:20</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/12/2026 15:30</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1504,17 +1504,28 @@ function getFixes(){if(!Array.isArray(S.fixes))S.fixes=FIXES_DEFAUT();return S.f
 const DOW=['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
 function dowOf(dk){return((new Date(dk+'T12:00').getDay())+6)%7;} // 0 = lundi
 
-// Transforme une courbe de besoins (par pas de 'step' min) en blocs continus superposés.
+// Durée minimale d'un créneau généré pour un employé (on n'embauche pas pour moins de 2h)
+const GEN_MIN=120, JOUR_FIN=24*60;
+// Détecte le pas réel de la courbe de prévision (30 min aujourd'hui, 15 min dès que l'appli Prévisions le fournit)
+function curveStep(creneaux){
+  const ms=(creneaux||[]).map(c=>pvMin(c.heure)).filter(x=>x!=null).sort((a,b)=>a-b);
+  let g=30;for(let i=1;i<ms.length;i++){const d=ms[i]-ms[i-1];if(d>0&&d<g)g=d;}
+  return g||30;
+}
+// Transforme une courbe de besoins (par pas de 'step' min) en blocs continus superposés,
+// puis étire chaque bloc trop court jusqu'à la durée mini (2h).
 function layerToShifts(pts,step){
   if(!pts.length)return[];
   const map={};let mn=Infinity,mx=-Infinity;
   pts.forEach(x=>{if(x.m==null)return;map[x.m]=(map[x.m]||0)+x.n;if(x.m<mn)mn=x.m;if(x.m>mx)mx=x.m;});
   if(mn===Infinity)return[];
   const out=[];let guard=0;
-  while(guard++<500){
+  while(guard++<800){
     let s=null;for(let m=mn;m<=mx;m+=step){if((map[m]||0)>0){s=m;break;}}
     if(s===null)break;
     let e=s;while((map[e]||0)>0){map[e]--;e+=step;}
+    // durée mini 2h : on étire la fin, et si ça déborde de la nuit on recule le début
+    if(e-s<GEN_MIN){ e=s+GEN_MIN; if(e>JOUR_FIN){ e=JOUR_FIN; s=Math.max(0,e-GEN_MIN); } }
     out.push({s,e});
   }
   return out;
@@ -1524,11 +1535,12 @@ function layerToShifts(pts,step){
 function genOpenJour(dk){
   const out=[],p=PV.cache[dk];
   if(p&&Array.isArray(p.creneaux)&&p.creneaux.length){
-    // besoin productif, poste par poste, depuis la courbe de prévision (30 min)
+    // besoin productif, poste par poste, au pas réel de la courbe (30 min, ou 15 min dès que dispo)
+    const step=curveStep(p.creneaux);
     PV_POSTES.forEach(def=>{
       const poste=pvPoste(def.cle);if(!poste)return;
       const pts=p.creneaux.map(c=>({m:pvMin(c.heure),n:(c.staff&&c.staff[def.cle])||0})).filter(x=>x.m!=null&&x.n>0);
-      layerToShifts(pts,30).forEach(b=>out.push({id:uid(),poste:poste.id,s:b.s,e:b.e}));
+      layerToShifts(pts,step).forEach(b=>out.push({id:uid(),poste:poste.id,s:b.s,e:b.e}));
     });
     // postes non suivis par les prévisions (Plonge, Sauce, Dessert…) : repli sur le besoin « jour »
     const needs=calcNeeds(S.fc[dk]||{}),couverts=PV_POSTES.map(d=>pvPoste(d.cle)).filter(Boolean).map(p=>p.id);
@@ -2530,7 +2542,7 @@ function renderParams(){
       <div style="font-size:11px;color:var(--muted);margin-bottom:10px">Bouton <b>⚡ Générer</b> en haut du Planning. Chemin : <b>Prévisions → création des créneaux → pourvoir auto</b>.</div>
       <div style="background:var(--bg);border:1px solid var(--gold);border-radius:8px;padding:10px 12px;font-size:11px;color:var(--text);line-height:1.6;margin-bottom:12px">
         <b>Comment ça marche :</b><br>
-        1️⃣ <b>Besoin productif</b> = courbe de besoin de l'appli Prévisions (par poste, créneaux de 30 min). Plus de monde aux pics midi/soir, moins au creux.<br>
+        1️⃣ <b>Besoin productif</b> = courbe de besoin de l'appli Prévisions (par poste). Le générateur suit le pas de la courbe (30 min aujourd'hui, 15 min dès que les Prévisions le fourniront) et respecte une <b>durée mini de 2h</b> par créneau. Plus de monde aux pics midi/soir, moins au creux.<br>
         2️⃣ <b>Créneaux fixes</b> ci-dessous (ouvertures / fermetures) : besoin <b>obligatoire mais non productif</b> (non compté dans le €/h ni dans le besoin prévu).<br>
         3️⃣ <b>⚡ Pourvoir auto</b> : place les équipiers disponibles, qualifiés et dans les règles légales (repos, 48 h, dépassement de contrat).<br>
         ➡️ Le résultat est un <b>brouillon</b> : tu vérifies, ajustes, puis ✅ Valider ou ↺ Annuler.<br>
