@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/11/2026 10:45</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/12/2026 12:20</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -355,6 +355,7 @@ let S={
   postesConfig:[...DEFAULT_POSTES],
   trames:[],
   open:{},
+  fixes:null,brouillon:false,
   agMeteo:{},agNiv:{},agRapport:null,simEmps:[],simSeul:true
 };
 let MON=monday(new Date()),SEL=iso(new Date()),curTab='planning';
@@ -424,7 +425,7 @@ function calcNeeds(f){
 function prodBadge(dk){
   const f=S.fc[dk]||{},ca=+(f.ca)||0;
   if(!ca)return'';
-  const totalMin=S.emps.reduce((s,e)=>s+shifts(dk,e.id).reduce((ss,sh)=>ss+(sh.e-sh.s),0),0);
+  const totalMin=S.emps.reduce((s,e)=>s+shifts(dk,e.id).reduce((ss,sh)=>ss+(sh.fixe?0:(sh.e-sh.s)),0),0);
   const h=totalMin/60;
   if(h<=0)return`<div style="padding:5px 10px;background:var(--bg);border:1px solid var(--gold);border-radius:8px;font-size:11px;color:var(--orange)">📈 Planifiez des créneaux pour voir la productivité</div>`;
   const eph=Math.round(ca/h),ne=S.emps.filter(e=>shifts(dk,e.id).length>0).length,epe=ne?Math.round(ca/ne):0;
@@ -547,7 +548,7 @@ function pvUtiliser(dk){
 }
 // Personnes planifiées sur un créneau [deb, deb+30 min[ (option : sur un poste)
 function pvPlanifies(dk,deb,posteId){
-  return S.emps.filter(e=>shifts(dk,e.id).some(sh=>sh.s<=deb&&sh.e>=deb+30&&(!posteId||(sh.poste||mainP(e))===posteId))).length;
+  return S.emps.filter(e=>shifts(dk,e.id).some(sh=>!sh.fixe&&sh.s<=deb&&sh.e>=deb+30&&(!posteId||(sh.poste||mainP(e))===posteId))).length;
 }
 // Besoin total prévu pour une heure (max des deux demi-heures)
 function pvBesoinHeure(dk,h){
@@ -623,6 +624,8 @@ function applyData(d){
   if(d.postesConfig&&d.postesConfig.length)S.postesConfig=d.postesConfig;
   if(Array.isArray(d.trames))S.trames=d.trames;
   if(d.open&&typeof d.open==='object')S.open=d.open;
+  if(Array.isArray(d.fixes))S.fixes=d.fixes;
+  if(d.brouillon!==undefined)S.brouillon=d.brouillon;
   if(d.agMeteo)S.agMeteo=d.agMeteo;
   if(d.agNiv)S.agNiv=d.agNiv;
   if(d.agRapport!==undefined)S.agRapport=d.agRapport;
@@ -1472,24 +1475,138 @@ function fcChange(k,v){
 // AUTO-GEN
 // ═══════════════════════════════════
 const AUTO_SL=[{s:11*60+30,e:17*60+30},{s:17*60,e:23*60},{s:11*60+30,e:23*60},{s:12*60,e:18*60},{s:18*60,e:22*60},{s:14*60,e:20*60}];
-function autoGen(){
-  const ds=days(),np={};
-  ds.forEach(d=>{np[iso(d)]={};});
-  const worked=Object.fromEntries(S.emps.map(e=>[e.id,0]));
-  const target=Object.fromEntries(S.emps.map(e=>[e.id,Math.max(1,Math.round(e.heures/6))]));
-  const ranked=[...ds].sort((a,b)=>getTrans(S.fc[iso(b)]||{})-getTrans(S.fc[iso(a)]||{}));
-  for(const day of ranked){
-    const dk=iso(day);let si=0;
-    getPostes().forEach(p=>{
-      const need=(calcNeeds(S.fc[dk]||{}))[p.id];if(!need)return;
-      const cands=S.emps.filter(e=>(e.postes||[]).includes(p.id)&&!absOn(e.id,dk)&&inContract(e,dk)&&dayAvail(e,dk)&&!np[dk][e.id]?.length&&worked[e.id]<target[e.id])
-        .sort((a,b)=>(target[b.id]-worked[b.id])-(target[a.id]-worked[a.id]));
-      let n=0;const g=(dd,ee)=>np[dd]?(np[dd][ee]||[]):shifts(dd,ee);for(const emp of cands){if(n>=need)break;let sl=null;for(let t=0;t<AUTO_SL.length;t++){const c=AUTO_SL[(si+t)%AUTO_SL.length];if(isAvail(emp,dk,c.s,c.e)&&!legalCheck(emp.id,dk,[{s:c.s,e:c.e}],g).errs.length){sl=c;break;}}if(!sl)continue;np[dk][emp.id]=[{s:sl.s,e:sl.e,poste:p.id}];worked[emp.id]++;n++;si++;}
-    });
-  }
-  ds.forEach(d=>{S.plan[iso(d)]=np[iso(d)];});
-  autoSave();renderPlanning();
+// ═══════════════════════════════════
+// ⚡ GÉNÉRATEUR DE SEMAINE
+// Chemin : Prévisions → création des créneaux → pourvoir auto
+// 1) besoin productif = courbe de besoin de l'appli Prévisions (par poste, 30 min)
+// 2) + créneaux fixes (ouvertures / fermetures : besoin obligatoire mais NON productif)
+// 3) ⚡ pourvoir auto : affecte les équipiers (dispo, qualifiés, règles légales)
+// Résultat = brouillon, à vérifier puis ✅ Valider ou ↺ Annuler.
+// ═══════════════════════════════════
+
+// --- Créneaux fixes (ouvertures / fermetures) ---
+// poste : un de tes postes, ou '*' = polyvalent (n'importe quel équipier)
+// jours : 'all' ou tableau de jours (0 = lundi … 6 = dimanche)
+function FIXES_DEFAUT(){
+  const P=getPostes().map(p=>p.id);
+  const has=id=>P.includes(id)?id:'*';
+  return[
+    {id:'f_ouv1',label:'Ouverture',         poste:'*',           s:9*60,     e:11*60, jours:'all'},
+    {id:'f_ouv2',label:'Ouverture',         poste:'*',           s:9*60,     e:11*60, jours:'all'},
+    {id:'f_fc',  label:'Fermeture cuisine', poste:has('Moule'),  s:22*60+30, e:24*60, jours:'all'},
+    {id:'f_fs',  label:'Fermeture salle',   poste:has('Salle'),  s:22*60+30, e:24*60, jours:'all'},
+    {id:'f_fb',  label:'Fermeture bar',     poste:has('Bar'),    s:22*60+30, e:24*60, jours:'all'},
+    {id:'f_fp',  label:'Fermeture plonge',  poste:has('Plonge'), s:22*60+30, e:24*60, jours:'all'},
+    {id:'f_ft',  label:'Fermeture terrasse',poste:'*',           s:22*60+30, e:24*60, jours:'all'}
+  ];
 }
+function getFixes(){if(!Array.isArray(S.fixes))S.fixes=FIXES_DEFAUT();return S.fixes;}
+const DOW=['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'];
+function dowOf(dk){return((new Date(dk+'T12:00').getDay())+6)%7;} // 0 = lundi
+
+// Transforme une courbe de besoins (par pas de 'step' min) en blocs continus superposés.
+function layerToShifts(pts,step){
+  if(!pts.length)return[];
+  const map={};let mn=Infinity,mx=-Infinity;
+  pts.forEach(x=>{if(x.m==null)return;map[x.m]=(map[x.m]||0)+x.n;if(x.m<mn)mn=x.m;if(x.m>mx)mx=x.m;});
+  if(mn===Infinity)return[];
+  const out=[];let guard=0;
+  while(guard++<500){
+    let s=null;for(let m=mn;m<=mx;m+=step){if((map[m]||0)>0){s=m;break;}}
+    if(s===null)break;
+    let e=s;while((map[e]||0)>0){map[e]--;e+=step;}
+    out.push({s,e});
+  }
+  return out;
+}
+
+// Construit les créneaux « à pourvoir » d'un jour depuis les prévisions + les créneaux fixes.
+function genOpenJour(dk){
+  const out=[],p=PV.cache[dk];
+  if(p&&Array.isArray(p.creneaux)&&p.creneaux.length){
+    // besoin productif, poste par poste, depuis la courbe de prévision (30 min)
+    PV_POSTES.forEach(def=>{
+      const poste=pvPoste(def.cle);if(!poste)return;
+      const pts=p.creneaux.map(c=>({m:pvMin(c.heure),n:(c.staff&&c.staff[def.cle])||0})).filter(x=>x.m!=null&&x.n>0);
+      layerToShifts(pts,30).forEach(b=>out.push({id:uid(),poste:poste.id,s:b.s,e:b.e}));
+    });
+    // postes non suivis par les prévisions (Plonge, Sauce, Dessert…) : repli sur le besoin « jour »
+    const needs=calcNeeds(S.fc[dk]||{}),couverts=PV_POSTES.map(d=>pvPoste(d.cle)).filter(Boolean).map(p=>p.id);
+    getPostes().forEach(po=>{if(couverts.includes(po.id))return;const n=needs[po.id]||0;for(let i=0;i<n;i++)out.push({id:uid(),poste:po.id,s:12*60,e:23*60});});
+  }else{
+    // pas de prévision détaillée : besoin « jour » (CA ÷ ticket) en un bloc par personne
+    const needs=calcNeeds(S.fc[dk]||{});
+    getPostes().forEach(po=>{const n=needs[po.id]||0;for(let i=0;i<n;i++)out.push({id:uid(),poste:po.id,s:11*60+30,e:23*60});});
+  }
+  // créneaux fixes
+  const k=dowOf(dk);
+  getFixes().forEach(f=>{
+    if(f.jours!=='all'&&Array.isArray(f.jours)&&!f.jours.includes(k))return;
+    out.push({id:uid(),poste:f.poste,s:f.s,e:f.e,fixe:true,label:f.label});
+  });
+  return out;
+}
+
+// Pourvoir auto d'un seul jour, sans alerte — renvoie {done,left}.
+function autoFillOpenSilent(dk){
+  let done=0,left=0;const rest=[];
+  openSlots(dk).slice().sort((a,b)=>a.s-b.s).forEach(o=>{
+    const c=S.emps.map(e=>({e,ci:candInfo(e,dk,o)})).filter(x=>x.ci.ok).sort((a,b)=>a.ci.wh/a.e.heures-b.ci.wh/b.e.heures)[0];
+    if(c){setShifts(dk,c.e.id,[...shifts(dk,c.e.id),{s:o.s,e:o.e,poste:o.poste,...(o.fixe?{fixe:true}:{}),...(o.label?{label:o.label}:{})}]);done++;}
+    else{rest.push(o);left++;}
+  });
+  S.open[dk]=rest;return{done,left};
+}
+
+let _genBackup=null;
+function genSemaine(){
+  pvInit();
+  const ds=days();
+  const openDays=ds.filter(d=>{const dk=iso(d);return(PV.cache[dk]&&Array.isArray(PV.cache[dk].creneaux)&&PV.cache[dk].creneaux.length)||(S.fc[dk]&&+S.fc[dk].ca>0);});
+  if(!openDays.length){alert("⚡ Générer — rien à générer\n\nAucune prévision ni CA sur cette semaine.\n\n1️⃣ Enregistre tes prévisions dans l'appli Prévisions (ou tape un CA par jour dans le planning)\n2️⃣ reviens cliquer sur ⚡ Générer.");return;}
+  const quoi=openDays.map(d=>fDay(d)).join(', ');
+  if(!confirm("⚡ Générer la semaine du "+fWk(MON)+" ?\n\nJours : "+quoi+"\n\n➡️ Le planning de ces jours sera RECRÉÉ à partir de tes prévisions (ce qui est posé actuellement sur ces jours sera remplacé).\n\nTu pourras tout annuler juste après avec ↺ Annuler.")) return;
+  _genBackup={plan:JSON.parse(JSON.stringify(S.plan||{})),open:JSON.parse(JSON.stringify(S.open||{}))};
+  let totalOpen=0;
+  openDays.forEach(d=>{const dk=iso(d);
+    S.emps.forEach(e=>setShifts(dk,e.id,[]));         // on repart de zéro sur ce jour
+    const open=genOpenJour(dk);S.open[dk]=open;totalOpen+=open.length;
+  });
+  let done=0,left=0;
+  openDays.forEach(d=>{const r=autoFillOpenSilent(iso(d));done+=r.done;left+=r.left;});
+  S.brouillon=true;autoSave();renderPlanning();
+  alert("⚡ Semaine générée (brouillon)\n\n• "+totalOpen+" créneaux créés (prévisions + créneaux fixes)\n• "+done+" attribués automatiquement\n"+(left?("• "+left+" restent 🟨 à pourvoir : personne de dispo, qualifié et dans les règles → à placer à la main"):"• tous les créneaux sont pourvus ✅")+"\n\n👉 Vérifie le planning, ajuste si besoin, puis ✅ Valider (ou ↺ Annuler) en haut.");
+}
+function validerGen(){S.brouillon=false;_genBackup=null;autoSave();renderPlanning();alert("✅ Planning validé.");}
+function annulerGen(){
+  if(_genBackup){S.plan=_genBackup.plan;S.open=_genBackup.open;_genBackup=null;S.brouillon=false;autoSave();renderPlanning();alert("↺ Génération annulée — le planning d'avant a été rétabli.");}
+  else{S.brouillon=false;autoSave();renderPlanning();alert("La génération ne peut plus être annulée automatiquement (page rechargée depuis).\nTu peux régénérer ou ajuster à la main.");}
+}
+
+// --- Éditeur de créneaux fixes (onglet Paramètres) ---
+function buildFixesList(){
+  const F=getFixes();
+  if(!F.length)return`<div style="font-size:12px;color:var(--muted);padding:6px 0">Aucun créneau fixe. Clique « ＋ Ajouter » ou « ↺ Valeurs par défaut ».</div>`;
+  const posteOpts=sel=>`<option value="*" ${sel==='*'?'selected':''}>Polyvalent (n'importe qui)</option>`+getPostes().map(p=>`<option value="${p.id}" ${sel===p.id?'selected':''}>${p.ico||''} ${p.id}</option>`).join('');
+  return F.map((f,i)=>`<div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--bg);margin-bottom:6px">
+    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+      <input value="${(f.label||'').replace(/"/g,'&quot;')}" placeholder="Libellé" onchange="fixSet(${i},'label',this.value)" style="flex:1;min-width:120px;padding:5px 7px;border:1px solid var(--blue-bg);border-radius:7px;font-size:12px;font-weight:700;color:var(--text);background:var(--surface)">
+      <select onchange="fixSet(${i},'poste',this.value)" class="tag-select" style="width:auto;padding:5px 6px;font-size:12px">${posteOpts(f.poste)}</select>
+      <input type="time" value="${m2hhmm(f.s)}" onchange="fixSet(${i},'s',hhmm2m(this.value))" style="width:92px;padding:4px;border:1px solid var(--blue-bg);border-radius:7px;font-size:12px;color:var(--text);background:var(--surface)">
+      <span style="color:var(--muted)">→</span>
+      <input type="time" value="${m2hhmm(f.e>=1440?f.e-1440:f.e)}" onchange="fixSet(${i},'e',hhmm2mFin(this.value))" style="width:92px;padding:4px;border:1px solid var(--blue-bg);border-radius:7px;font-size:12px;color:var(--text);background:var(--surface)">
+    </div>
+    <button onclick="fixDel(${i})" title="Supprimer" style="width:28px;height:28px;border-radius:7px;border:1px solid var(--border);background:var(--surface);color:var(--red);font-size:15px;cursor:pointer">×</button>
+    <div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px;margin-top:2px">${DOW.map((j,d)=>{const on=f.jours==='all'||(Array.isArray(f.jours)&&f.jours.includes(d));return`<button onclick="fixJour(${i},${d})" style="padding:2px 7px;border-radius:6px;font-size:10px;font-weight:700;cursor:pointer;border:1px solid ${on?'var(--gold)':'var(--border)'};background:${on?'var(--gold)':'var(--surface)'};color:${on?'#111':'var(--muted)'}">${j}</button>`;}).join('')}<span style="font-size:10px;color:var(--muted);align-self:center;margin-left:4px">jours où ce créneau s'applique</span></div>
+  </div>`).join('');
+}
+function fixRefresh(){const el=document.getElementById('fixes-list');if(el)el.innerHTML=buildFixesList();}
+function fixSet(i,k,v){const F=getFixes();if(!F[i])return;if(k==='s'||k==='e')v=+v||0;if(k==='e'&&v<=F[i].s)v=F[i].s+30;F[i][k]=v;autoSave();if(k==='s'||k==='e'||k==='poste')fixRefresh();}
+function fixJour(i,d){const F=getFixes();if(!F[i])return;let j=F[i].jours;if(j==='all')j=[0,1,2,3,4,5,6];j=j.includes(d)?j.filter(x=>x!==d):[...j,d].sort((a,b)=>a-b);F[i].jours=(j.length===7)?'all':j;autoSave();fixRefresh();}
+function fixDel(i){const F=getFixes();F.splice(i,1);autoSave();fixRefresh();}
+function fixAdd(){getFixes().push({id:'f_'+uid(),label:'Nouveau créneau fixe',poste:'*',s:9*60,e:11*60,jours:'all'});autoSave();fixRefresh();}
+function fixReset(){if(!confirm("Remettre les créneaux fixes par défaut ?\n(2 ouvertures 9h–11h + 5 fermetures 22h30–00h)"))return;S.fixes=FIXES_DEFAUT();autoSave();fixRefresh();}
+function hhmm2mFin(v){const m=hhmm2m(v);return m===0?1440:m;} // 00:00 en fin = minuit = 1440
 
 // ═══════════════════════════════════
 // SHIFTS
@@ -1743,8 +1860,14 @@ function renderPlanning(){
       <button class="btn-sec" onclick="pickTrameAndApply()" style="font-size:12px;border-color:var(--gold);color:var(--orange)">📥 Trame</button>
       ${weekOpenCount()?`<button class="btn-pri" onclick="autoFillOpen()" style="background:linear-gradient(135deg,var(--gold),var(--amber))">⚡ Pourvoir auto (${weekOpenCount()})</button>`:''}
       <button class="btn-pri" onclick="showTab('agent')" style="background:linear-gradient(135deg,var(--gold),var(--amber));color:#111">🤖 Agent</button>
-      <button class="btn-pri" onclick="autoGen()">⚡ Générer</button>
+      <button class="btn-pri" onclick="genSemaine()" title="Prévisions → créneaux → pourvoir auto">⚡ Générer</button>
     </div>
+    ${S.brouillon?`<div class="card" style="padding:10px 12px;margin-bottom:8px;border-left:4px solid var(--gold);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <span style="font-size:13px;font-weight:800;color:var(--orange)">📝 Brouillon généré</span>
+      <span style="flex:1;min-width:140px;font-size:11px;color:var(--text-2)">Vérifie le planning, ajuste à la main si besoin, puis valide.</span>
+      <button class="btn-pri" onclick="validerGen()" style="background:var(--green-deep)">✅ Valider</button>
+      <button class="btn-sec" onclick="annulerGen()" style="color:var(--red)">↺ Annuler</button>
+    </div>`:''}
     <div class="pills" style="margin-bottom:8px">${pills}</div>
     ${weekRecap()}
     <div class="fc-bar" style="margin-bottom:8px">
@@ -1867,6 +1990,7 @@ function buildBlocks(emp,shs,dk){
     const w=m2px(sh.e)-m2px(sh.s),narrow=w<110||BH<44,vNarrow=w<50;
     const poste=sh.poste||mainP(emp),ps=PS_[poste]||(PS_[getPostes()[0].id]||{});
     const pc=getPostes().find(p=>p.id===poste)||getPostes()[0];
+    const posteLbl=sh.fixe?('🔒 '+(sh.label||poste)):((pc.ico||'')+' '+poste);
     const hors=!inContract(emp,dk)||!isAvail(emp,dk,sh.s,sh.e);
     return`<div id="blk-${emp.id}-${idx}" data-blk="1" data-eid="${emp.id}" data-dk="${dk}" data-idx="${idx}"
       style="position:absolute;left:${m2px(sh.s)}px;width:${w}px;top:${bTop(L.lane[idx])}px;height:${BH}px;
@@ -1877,7 +2001,7 @@ function buildBlocks(emp,shs,dk){
         ${vNarrow?`<span style="font-size:9px;color:${ps.tx||'var(--gold)'};pointer-events:none">•</span>`:
         `<span data-t="bt" style="font-size:10px;font-weight:800;color:${ps.tx||'var(--gold)'};white-space:nowrap;line-height:1.3;pointer-events:none">${fT(sh.s)}–${fT(sh.e)}</span>
          ${!narrow?`<span data-t="bd" style="font-size:9px;color:${ps.tx||'var(--gold)'};opacity:.7;pointer-events:none">${fDur(sh.e-sh.s)}</span>`:''}
-         <span data-role="poste" style="padding:1px 6px;border-radius:8px;font-size:8px;font-weight:700;cursor:pointer;background:${ps.bd||'var(--blue-bg)'};color:${ps.tx||'var(--gold)'};margin-top:2px;white-space:nowrap">${pc.ico||''} ${poste}</span>`}
+         <span data-role="poste" style="padding:1px 6px;border-radius:8px;font-size:8px;font-weight:700;cursor:pointer;background:${sh.fixe?'#3b2f1a':ps.bd||'var(--blue-bg)'};color:${sh.fixe?'#f5c884':ps.tx||'var(--gold)'};margin-top:2px;white-space:nowrap">${posteLbl}</span>`}
       </div>
       <div data-role="right" style="position:absolute;right:0;top:0;bottom:0;width:12px;cursor:ew-resize;background:${ps.bd||'var(--blue-bg)'};border-radius:0 7px 7px 0;display:flex;align-items:center;justify-content:center;z-index:3"><span style="font-size:8px;color:${ps.tx||'var(--gold)'};pointer-events:none;user-select:none">⋮</span></div>
       <button data-role="del" style="position:absolute;top:-7px;right:-7px;width:17px;height:17px;border-radius:50%;border:1.5px solid ${ps.bd||'var(--blue-bg)'};background:var(--surface);color:var(--red);font-size:11px;display:flex;align-items:center;justify-content:center;padding:0;z-index:5;box-shadow:0 1px 3px rgba(0,0,0,.15)">×</button>
@@ -2400,6 +2524,25 @@ function renderParams(){
         <input type="number" value="${p[k]||0}" min="1" id="pr-${k}" style="width:66px;padding:5px 7px;border:1px solid var(--blue-bg);border-radius:7px;font-size:14px;font-weight:700;text-align:center;color:var(--text);outline:none">
       </div>`).join('')}
       <button id="spb" class="btn-pri" onclick="saveParams()" style="width:100%;padding:10px;font-size:14px;border-radius:9px;margin-top:4px">💾 Enregistrer</button>
+    </div>
+    <div class="card" style="padding:16px;margin-bottom:10px">
+      <div style="font-size:15px;font-weight:800;color:var(--text);margin-bottom:3px">⚡ Générateur de semaine</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:10px">Bouton <b>⚡ Générer</b> en haut du Planning. Chemin : <b>Prévisions → création des créneaux → pourvoir auto</b>.</div>
+      <div style="background:var(--bg);border:1px solid var(--gold);border-radius:8px;padding:10px 12px;font-size:11px;color:var(--text);line-height:1.6;margin-bottom:12px">
+        <b>Comment ça marche :</b><br>
+        1️⃣ <b>Besoin productif</b> = courbe de besoin de l'appli Prévisions (par poste, créneaux de 30 min). Plus de monde aux pics midi/soir, moins au creux.<br>
+        2️⃣ <b>Créneaux fixes</b> ci-dessous (ouvertures / fermetures) : besoin <b>obligatoire mais non productif</b> (non compté dans le €/h ni dans le besoin prévu).<br>
+        3️⃣ <b>⚡ Pourvoir auto</b> : place les équipiers disponibles, qualifiés et dans les règles légales (repos, 48 h, dépassement de contrat).<br>
+        ➡️ Le résultat est un <b>brouillon</b> : tu vérifies, ajustes, puis ✅ Valider ou ↺ Annuler.<br>
+        <span style="color:var(--muted)">Un jour est généré s'il a une prévision enregistrée ou un CA saisi. Sans historique (1ʳᵉ année), tout repose sur tes prévisions — c'est ton seul travail d'entrée.</span>
+      </div>
+      <div style="font-size:13px;font-weight:800;color:var(--text);margin-bottom:3px">🔒 Créneaux fixes (ouvertures / fermetures)</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:10px">Besoins obligatoires ajoutés à chaque génération. Libellé libre, poste (ou « Polyvalent »), horaire, et jours concernés. Par défaut : <b>2 ouvertures 9h–11h</b> et <b>5 fermetures 22h30–00h</b> (cuisine, salle, bar, plonge, terrasse).</div>
+      <div id="fixes-list">${buildFixesList()}</div>
+      <div class="row" style="gap:8px;margin-top:8px">
+        <button onclick="fixAdd()" style="flex:1;padding:9px;border-radius:9px;background:var(--bg);border:2px dashed var(--blue-bg);color:var(--gold);font-size:13px;font-weight:700;cursor:pointer">＋ Ajouter un créneau fixe</button>
+        <button onclick="fixReset()" class="btn-sec" style="font-size:12px;color:var(--text-2)">↺ Valeurs par défaut</button>
+      </div>
     </div>
     ${pvCarteParams()}
     ${dispoRuleCard()}
@@ -3534,7 +3677,7 @@ function autoFillOpen(onlyDk){
     const rest=[];
     openSlots(dk).slice().sort((a,b)=>a.s-b.s).forEach(o=>{
       const c=S.emps.map(e=>({e,ci:candInfo(e,dk,o)})).filter(x=>x.ci.ok).sort((a,b)=>a.ci.wh/a.e.heures-b.ci.wh/b.e.heures)[0];
-      if(c){setShifts(dk,c.e.id,[...shifts(dk,c.e.id),{s:o.s,e:o.e,poste:o.poste}]);done++;}else{rest.push(o);left++;}
+      if(c){setShifts(dk,c.e.id,[...shifts(dk,c.e.id),{s:o.s,e:o.e,poste:o.poste,...(o.fixe?{fixe:true}:{}),...(o.label?{label:o.label}:{})}]);done++;}else{rest.push(o);left++;}
     });
     S.open[dk]=rest;
   });
