@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.04/12/2026 15:30</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.05/12/2026 12:00</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1178,6 +1178,7 @@ function renderAgent(){
       <button class="btn-pri" id="ag-go" onclick="agProposer('completer')" style="background:linear-gradient(135deg,var(--gold),var(--amber));color:#111">🤖 Proposer le planning</button>
       <button class="btn-sec" onclick="agProposer('zero')">Repartir de zéro</button>
       <button class="btn-sec" onclick="showTab('planning')">📅 Voir le planning</button>
+      <button class="btn-sec" onclick="window.open('https://cevapizza11.github.io/prevision/','_blank')">🔮 Ouvrir les Prévisions ↗</button>
     </div>
     <div style="font-size:11px;color:var(--muted);margin-top:6px">« Proposer » garde les créneaux déjà posés et complète. « Repartir de zéro » efface la semaine affichée avant de tout refaire. Les créneaux que personne ne peut tenir restent en 🟨 « À pourvoir ».</div>
   </div>
@@ -1353,7 +1354,7 @@ function startApp(){
   const ds=days().map(iso);
   if(!ds.includes(SEL))SEL=ds[0];
   initDrag();
-  showTab('planning');
+  showTab(/^#(agent|periodes|ouverture)/.test(location.hash||'') ? 'agent' : 'planning');
 }
 function startSync(){
   if(_unsub)_unsub();
