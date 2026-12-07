@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 07:45</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 08:00</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1015,12 +1015,15 @@ function agAppliquerConseils(){
 }
 function agEffectifsHtml(){
   const a=AG(),y=MON.getFullYear(),E=agEffectifs(y),hs=v=>fNum(Math.round(v));
+  const tm=+S.par.ticketMoyen||25, euro=v=>Math.round(v).toLocaleString('fr-FR')+' €';
+  const caSaison=E.mois.filter(x=>x.ouvert).reduce((s,x)=>s+(+x.p.couv||0)*x.ouverts*tm,0);
   const rows=E.mois.filter(x=>x.ouvert).map(x=>{
     const ps=x.sem,man=x.manque/ps;
     const etat=Math.abs(man)<4?`<span style="color:var(--green);font-weight:700">✔ équilibré</span>`:man>0?`<span style="color:var(--red);font-weight:700">manque ${hs(man)} h/sem</span>`:`<span style="color:var(--orange);font-weight:700">${hs(-man)} h/sem de CDD en trop</span>`;
     const inp=(id,v,ch,w)=>`<input class="fc-inp" id="${id}" type="number" min="0" value="${v}" style="width:${w||52}px" onchange="agSetEff(${x.m},'${ch}',this.value)">`;
     return`<tr><td style="text-align:left"><b>${AG_MOIS[x.m]}</b><div style="font-size:10px;color:${x.p.jeu==='avant'?'var(--violet)':'var(--gold)'}">${AG_JEU_L[x.p.jeu]} · ${x.ouverts} j ouverts</div></td>
       <td>${inp('ag-ecv-'+x.m,x.p.couv||0,'couv',60)}</td>
+      <td style="font-weight:700;color:var(--green)">${euro((+x.p.couv||0)*x.ouverts*tm)}<div style="font-size:10px;color:var(--muted);font-weight:400">${fNum((+x.p.couv||0)*x.ouverts)} couv.</div></td>
       <td>${hs(x.besoin/ps)} h</td>
       <td>${E.nC} CDI<br><small style="color:var(--muted)">${hs(x.cdi/ps/Math.max(1,E.nC))} h/sem chacun</small></td>
       <td>${inp('ag-eex-'+x.m,x.p.extra||0,'extra')}<br><small style="color:var(--muted)">${x.extraH?hs(x.extraH/ps)+' h/sem':''}</small></td>
@@ -1029,16 +1032,20 @@ function agEffectifsHtml(){
       <td>${etat}</td></tr>`;}).join('');
   return`<div class="card" style="padding:10px 12px;margin-bottom:10px">
     <div style="font-size:13px;font-weight:800;color:var(--text)">👥 Effectifs par mois</div>
+    <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0 8px">
+      <label style="font-size:12px;color:var(--text-2)">Ticket moyen&nbsp;<input class="fc-inp" id="ag-tm" type="number" min="0" step="0.5" value="${tm}" style="width:66px" onchange="S.par.ticketMoyen=Math.max(0,+this.value||0);autoSave();renderAgent()"> €</label>
+      <div style="margin-left:auto;font-size:12px;color:var(--text-2)">CA saison estimé : <b style="color:var(--green);font-size:14px">${euro(caSaison)}</b></div>
+    </div>
     <div style="font-size:11px;color:var(--muted);margin-bottom:8px">Toi + ${E.nC} CDI annualisés tous les mois d'ouverture, puis les extras et CDD que tu choisis. L'agent calcule les heures demandées par les trames (avec la règle de productivité), donne aux CDI leurs heures de saison (rattrapées dans les mois chargés, ${E.PL} h/sem au plus), et conseille le nombre de CDD pour le reste.</div>
     <div style="overflow-x:auto"><table class="ag-tab" style="width:100%;border-collapse:collapse;font-size:12px;text-align:center;min-width:680px">
-      <thead><tr style="color:var(--text-2);font-size:11px"><th style="text-align:left">Mois ${y}</th><th>Couverts / jour</th><th>Besoin / sem</th><th>CDI</th><th>Extras<br><small>(${(a.extraJours||[]).map(j=>AG_JS[j].toLowerCase()).join(', ')})</small></th><th>CDD choisis</th><th>CDD conseillés</th><th>Résultat</th></tr></thead>
+      <thead><tr style="color:var(--text-2);font-size:11px"><th style="text-align:left">Mois ${y}</th><th>Couverts / jour</th><th>CA du mois</th><th>Besoin / sem</th><th>CDI</th><th>Extras<br><small>(${(a.extraJours||[]).map(j=>AG_JS[j].toLowerCase()).join(', ')})</small></th><th>CDD choisis</th><th>CDD conseillés</th><th>Résultat</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div style="font-size:12px;margin-top:8px;color:${E.cdiNonFaites>1?'var(--red)':'var(--green)'}">${E.cdiNonFaites>1?`⛔ ${hs(E.cdiNonFaites)} h de CDI ne pourront pas être placées sur la saison (soit ${hs(E.cdiNonFaites/Math.max(1,E.nC))} h par CDI, payées sans être travaillées) : il y a plus d'heures de CDI que de besoin, même en les rattrapant l'été.`:`✔ Les ${hs(E.objectif)} h de saison des ${E.nC} CDI trouvent toutes leur place.`}</div>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
       <button class="btn-sec" onclick="agAppliquerConseils()">✨ Appliquer les CDD conseillés</button>
       ${typeof TEST_MODE!=='undefined'&&TEST_MODE?'<button class="btn-sec" onclick="agSimEquipePeriodes()">👥 Charger cette équipe en simulation</button>':''}
     </div>
-    <div style="font-size:11px;color:var(--muted);margin-top:6px">Calcul sur une météo « beau » et les couverts moyens du mois. Extras : ${a.extraH} h par jour de présence. CDD : ${35} h par semaine (jusqu'à ${35+(+a.depasse||0)} h). Le planning de chaque semaine, lui, utilise les vrais couverts et la vraie météo.</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">Calcul sur une météo « beau » et les couverts moyens du mois. Extras : ${a.extraH} h par jour de présence. CDD : ${35} h par semaine (jusqu'à ${35+(+a.depasse||0)} h). CA du mois = couverts/jour × jours ouverts × ticket moyen (${tm} €). Le planning de chaque semaine, lui, utilise les vrais couverts et la vraie météo.</div>
   </div>`;
 }
 // Équipe de simulation construite d'après le tableau des effectifs
