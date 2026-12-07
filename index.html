@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 09:35</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 09:50</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -2334,23 +2334,71 @@ function renderPosition(){
 }
 function printPosition(){const p=document.getElementById('pos-plan');if(!p)return;doPrint(`<div class="print-page">${p.outerHTML}</div>`);}
 // Frise horaire imprimable d'un jour (liste des équipiers + barres), mise à l'échelle pour tenir sur une page paysage
+// Couleurs claires pour l'impression (fond blanc)
+const PRINT_COL={blue:['#dbeafe','#2563eb','#1e3a8a'],orange:['#ffedd5','#ea580c','#7c2d12'],purple:['#ede9fe','#7c3aed','#4c1d95'],green:['#dcfce7','#16a34a','#14532d'],red:['#ffe4e6','#e11d48','#881337'],teal:['#ccfbf1','#0d9488','#134e4a'],yellow:['#fef9c3','#ca8a04','#713f12'],pink:['#fce7f3','#db2777','#831843'],indigo:['#e0e7ff','#4f46e5','#312e81'],cyan:['#cffafe','#0891b2','#164e63'],slate:['#e2e8f0','#475569','#1e293b'],lime:['#ecfccb','#65a30d','#365314']};
+const PRINT_CSS='<style>@page{size:A4 landscape;margin:8mm}'
+ +'.print-page{page-break-after:always;font-family:Arial,sans-serif;color:#1a2230}'
+ +'.pltitle{font-size:15px;font-weight:800;margin:0 0 6px;text-transform:capitalize}'
+ +'.pllg{display:inline-block;border:1px solid;border-radius:3px;padding:0 5px;font-size:8px;margin:0 4px 6px 0;line-height:15px}'
+ +'.plgrid{border:1px solid #cbd5e1;font-size:9px}'
+ +'.plr{display:flex;align-items:stretch;border-top:1px solid #e2e8f0;height:24px}'
+ +'.plhd{height:20px;background:#f0f9ff;border-top:none}'
+ +'.pln{width:140px;flex:0 0 140px;padding:0 6px;font-weight:600;color:#1e293b;border-right:1px solid #cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px;display:flex;align-items:center}'
+ +'.plb{position:relative;flex:1 1 auto}'
+ +'.plt{position:absolute;top:4px;font-size:8px;color:#64748b}'
+ +'.plbar{position:absolute;top:3px;height:18px;border:1px solid;border-radius:3px;padding:0 4px;font-size:8px;line-height:16px;white-space:nowrap;overflow:hidden;display:flex;align-items:center;gap:4px;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+ +'.plbar b{font-weight:700;font-size:8.2px}'
+ +'.plh{opacity:.72;font-weight:500}'
+ +'.plopen .pln{color:#92400e}'
+ +'</style>';
+// Grille d'impression propre : équipiers en lignes, heures en colonnes, barres fines avec le poste écrit dedans
 function friseImprimable(dk){
-  const w=(typeof EC_W!=='undefined'?EC_W:130)+(typeof TL_W!=='undefined'?TL_W:((TL_E-TL_S)*PX))+20;
-  const scale=Math.min(2.2, 1040/w);
   const fDate=new Date(dk+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
   const fc=S.fc[dk]||{}, ca=+fc.ca||0;
-  let frise=buildTimeline(dk).replace(/overflow-x:auto/g,'overflow-x:visible').replace(/overflow:auto/g,'overflow:visible');
-  return '<div class="print-page">'
-    +'<div style="font-size:16px;font-weight:800;margin-bottom:8px;text-transform:capitalize">🗓️ Planning — '+fDate+(ca?' · CA prévu '+fNum(ca)+' €':'')+'</div>'
-    +'<div style="zoom:'+scale+'">'+frise+'</div></div>';
+  const postes=getPostes(), pColor={}, pIco={};
+  postes.forEach(p=>{pColor[p.id]=PRINT_COL[p.color]||PRINT_COL.slate;pIco[p.id]=p.ico||'';});
+  const colOf=id=>pColor[id]||PRINT_COL.slate;
+  const emps=S.emps.filter(e=>e.actif!==false&&shifts(dk,e.id).length).map(e=>({nom:(e.prenom+' '+e.nom).trim(),sh:shifts(dk,e.id).slice().sort((a,b)=>a.s-b.s),emp:e}));
+  emps.sort((a,b)=>a.nom.localeCompare(b.nom,'fr',{numeric:true}));
+  const opens=openSlots(dk).slice().sort((a,b)=>a.s-b.s);
+  let mn=1e9,mx=-1e9;
+  emps.forEach(r=>r.sh.forEach(s=>{mn=Math.min(mn,s.s);mx=Math.max(mx,s.e);}));
+  opens.forEach(s=>{mn=Math.min(mn,s.s);mx=Math.max(mx,s.e);});
+  if(mn>mx){mn=TL_S;mx=TL_E;}
+  mn=Math.max(TL_S,Math.floor(mn/60)*60); mx=Math.min(TL_E,Math.ceil(mx/60)*60);
+  if(mx-mn<120)mx=Math.min(TL_E,mn+120);
+  const span=mx-mn, TW=850, ppm=TW/span, NW=140, bodyW=NW+TW;
+  const hm=m=>{m=Math.round(m);const h=Math.floor(m/60),x=m%60;return x?h+'h'+String(x).padStart(2,'0'):h+'h';};
+  const gridBg='repeating-linear-gradient(90deg,#e8edf3 0,#e8edf3 1px,transparent 1px,transparent '+(60*ppm)+'px)';
+  const barHtml=(s,emp)=>{
+    const left=(s.s-mn)*ppm, wdt=Math.max(6,(s.e-s.s)*ppm);
+    const pid=s.poste||(emp?mainP(emp):'')||'';
+    const c=colOf(pid), showT=wdt>=66, showLab=wdt>=30;
+    const inner=showLab?('<b>'+(pIco[pid]||'')+' '+pid+'</b>'+(showT?'<span class="plh">'+hm(s.s)+'–'+hm(s.e)+'</span>':'')):(pIco[pid]||'·');
+    return '<div class="plbar" style="left:'+left+'px;width:'+wdt+'px;background:'+c[0]+';border-color:'+c[1]+';color:'+c[2]+'">'+inner+'</div>';
+  };
+  let head='<div class="plr plhd"><div class="pln"></div><div class="plb">';
+  for(let h=mn;h<=mx;h+=60){head+='<span class="plt" style="left:'+((h-mn)*ppm)+'px">'+hm(h)+'</span>';}
+  head+='</div></div>';
+  let rows='';
+  emps.forEach(r=>{let bars='';r.sh.forEach(s=>bars+=barHtml(s,r.emp));rows+='<div class="plr"><div class="pln">'+r.nom+'</div><div class="plb" style="background:'+gridBg+'">'+bars+'</div></div>';});
+  opens.forEach(s=>{rows+='<div class="plr plopen"><div class="pln">🟨 À pourvoir</div><div class="plb" style="background:'+gridBg+'">'+barHtml(s,null)+'</div></div>';});
+  const used=[...new Set([].concat(...emps.map(r=>r.sh.map(s=>s.poste||mainP(r.emp))),opens.map(s=>s.poste)).filter(Boolean))];
+  const legend=used.map(id=>{const c=colOf(id);return '<span class="pllg" style="background:'+c[0]+';border-color:'+c[1]+';color:'+c[2]+'">'+(pIco[id]||'')+' '+id+'</span>';}).join('');
+  return '<div class="print-page"><div class="pltitle">🗓️ Planning — '+fDate+(ca?' · CA prévu '+fNum(ca)+' €':'')+'</div>'
+    +(legend?'<div style="margin-bottom:6px">'+legend+'</div>':'')
+    +'<div class="plgrid" style="width:'+bodyW+'px">'+head+rows+'</div></div>';
 }
-// Imprimer la frise du jour affiché
-function printPlanning(){ doPrint('<style>@page{size:A4 landscape;margin:8mm}</style>'+friseImprimable(SEL)); }
-// Imprimer toutes les frises de la semaine (une page par jour planifié)
+// Imprimer la grille du jour affiché
+function printPlanning(){
+  if(!S.emps.some(e=>shifts(SEL,e.id).length)&&!openSlots(SEL).length){alert('Aucun planning sur ce jour.');return;}
+  doPrint(PRINT_CSS+friseImprimable(SEL));
+}
+// Imprimer toute la semaine (une page par jour planifié)
 function printPlanningSemaine(){
   const jours=days().map(iso).filter(dk=>S.emps.some(e=>shifts(dk,e.id).length)||openSlots(dk).length);
   if(!jours.length){alert('Aucun planning à imprimer sur cette semaine.');return;}
-  doPrint('<style>@page{size:A4 landscape;margin:8mm}</style>'+jours.map(friseImprimable).join(''));
+  doPrint(PRINT_CSS+jours.map(friseImprimable).join(''));
 }
 
 // ═══════════════════════════════════
