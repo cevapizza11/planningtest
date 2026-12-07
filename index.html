@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.05/12/2026 12:00</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 07:45</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1193,6 +1193,7 @@ function renderAgent(){
       <label style="font-size:12px;color:var(--text-2)">« Chaud » à partir de (°C)<br>${inp('ag-chaud',a.seuilChaud,`agSet('seuilChaud',+this.value||28);renderAgent()`)}</label>
       <label style="font-size:12px;color:var(--text-2)">« Pluie » à partir de (mm)<br>${inp('ag-pluie',a.seuilPluie,`agSet('seuilPluie',+this.value||0);renderAgent()`)}</label>
       <label style="font-size:12px;color:var(--text-2)">Le soir commence à<br><input class="fc-inp" id="ag-coup" type="time" value="${m2hhmm(a.coupure)}" style="width:90px" onchange="agSet('coupure',hhmm2m(this.value));renderAgent()"></label>
+      <label style="font-size:12px;color:var(--text-2)">Nombre de CDI (hors toi)<br><input class="fc-inp" id="ag-nbcdi" type="number" min="0" value="${a.nbCdi}" style="width:60px" onchange="agSet('nbCdi',Math.max(0,+this.value||0));renderAgent()"></label>
       <label style="font-size:12px;color:var(--text-2)">Annualisation sur la saison (CDI)<br><select class="tag-select" id="ag-annu" style="width:auto;padding:5px 6px;font-size:12px" onchange="agSet('annu.actif',this.value==='1');renderAgent()"><option value="1" ${a.annu.actif?'selected':''}>Oui</option><option value="0" ${!a.annu.actif?'selected':''}>Non</option></select></label>
       <label style="font-size:12px;color:var(--text-2)">Plafond par semaine (h)<br>${inp('ag-plaf',a.annu.plafond,`agSet('annu.plafond',Math.max(1,Math.min(48,+this.value||44)));renderAgent()`)}</label>
       <label style="font-size:12px;color:var(--text-2)">Début de saison<br><input class="fc-inp" id="ag-sdeb" type="date" value="${a.annu.debut||''}" style="width:130px" onchange="agSet('annu.debut',this.value);renderAgent()"></label>
