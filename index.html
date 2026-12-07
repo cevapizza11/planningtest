@@ -187,6 +187,7 @@ a{color:var(--gold)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 
 <div id="loading">
   <div style="font-size:40px">🫙</div>
@@ -220,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 09:10</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 09:35</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1044,10 +1045,176 @@ function agEffectifsHtml(){
     <div style="font-size:12px;margin-top:8px;color:${E.cdiNonFaites>1?'var(--red)':'var(--green)'}">${E.cdiNonFaites>1?`⛔ ${hs(E.cdiNonFaites)} h de CDI ne pourront pas être placées sur la saison (soit ${hs(E.cdiNonFaites/Math.max(1,E.nC))} h par CDI, payées sans être travaillées) : il y a plus d'heures de CDI que de besoin, même en les rattrapant l'été.`:`✔ Les ${hs(E.objectif)} h de saison des ${E.nC} CDI trouvent toutes leur place.`}</div>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
       <button class="btn-sec" onclick="agAppliquerConseils()">✨ Appliquer les CDD conseillés</button>
+      <button class="btn-pri" onclick="exportPrevisionnel()">📊 Exporter le prévisionnel (Excel)</button>
       ${typeof TEST_MODE!=='undefined'&&TEST_MODE?'<button class="btn-sec" onclick="agSimEquipePeriodes()">👥 Créer l\'équipe de simulation</button><button class="btn-sec" onclick="agSimPrevisionnel()">📅 Générer le prévisionnel saison</button>':''}
     </div>
     <div style="font-size:11px;color:var(--muted);margin-top:6px">Calcul sur une météo « beau » et les couverts moyens du mois. Extras : ${a.extraH} h par jour de présence. CDD : ${35} h par semaine (jusqu'à ${35+(+a.depasse||0)} h). CA du mois = couverts/jour × jours ouverts × ticket moyen (${tm} €). Le planning de chaque semaine, lui, utilise les vrais couverts et la vraie météo.</div>
   </div>`;
+}
+// Export du prévisionnel au format Excel (4 feuilles, CA piloté par l'appli)
+function exportPrevisionnel(){
+  if(typeof XLSX==='undefined'){alert('Besoin d\'une connexion internet pour générer l\'Excel (bibliothèque non chargée). Réessaie en ligne.');return;}
+  const y=MON.getFullYear(), tm=+S.par.ticketMoyen||25;
+  const E=agEffectifs(y), nbCdi=+E.nC||0;
+  const mv={}; for(let m=1;m<=12;m++)mv[m]={ouverts:0,couv:0,ca:0,cdd:0};
+  E.mois.forEach(x=>{const o=+x.ouverts||0,c=+x.p.couv||0;mv[x.m]={ouverts:o,couv:c,ca:Math.round(c*o*tm),cdd:+x.p.cdd||0};});
+  const MC=['B','C','D','E','F','G','H','I','J','K','L','M'];
+  const EUR='#,##0', PCT='0.0%';
+  const S_=v=>({t:'s',v:String(v)});
+  const N_=(v,z)=>{const c={t:'n',v:Math.round((+v||0)*1e6)/1e6};if(z)c.z=z;return c;};
+  const FV=(f,v,z)=>{const c={t:'n',f:f,v:Math.round((+v||0)*1e6)/1e6};if(z)c.z=z;return c;};
+  const sum=a=>a.reduce((s,x)=>s+(+x||0),0);
+
+  // ---- Hypothèses (valeurs calculées) ----
+  const tva=0.11,matPct=0.30,caMinH=150,cdiStart=3,primeMois=2,cddCost=2250,tonSal=4350,tonSalStart=5,loyer=1900,chargesLoc=900,loyerStart=1,autresFixe=2000,autresVar=0.05,amortAn=30000,interetsAn=11000,capitalAn=36000,treso0=20000;
+  const cdiNet=(1445+1650+1650)/3, cdiCost=(2000+2200+2200)/3, primeCost=cdiNet*primeMois/(1-0.097*0.9825);
+
+  // ---- Calcul du compte de résultat mois par mois (index 0 = janvier) ----
+  const ENER=[300,300,1300,1800,2500,4000,5000,5000,4000,1200,300,300];
+  const jours=[],caTTC=[],caHT=[],couv=[],mat=[],salCDI=[],prime=[],cdd=[],coutCDD=[],tonS=[],loy=[],autres=[],totC=[],ebe=[],amort=[],inter=[],resAv=[],capital=[],tresoM=[],tresoF=[];
+  for(let i=0;i<12;i++){const m=i+1,M=mv[m];
+    jours[i]=M.ouverts; caTTC[i]=M.ca; cdd[i]=M.cdd;
+    caHT[i]=caTTC[i]/(1+tva); couv[i]=caTTC[i]/tm; mat[i]=caHT[i]*matPct;
+    salCDI[i]=(m>=cdiStart?nbCdi*cdiCost:0); prime[i]=(m===10?nbCdi*primeCost:0);
+    coutCDD[i]=cdd[i]*cddCost; tonS[i]=(m>=tonSalStart?tonSal:0);
+    loy[i]=(m>=loyerStart?loyer+chargesLoc:0); autres[i]=autresFixe+caHT[i]*autresVar;
+    totC[i]=mat[i]+salCDI[i]+prime[i]+coutCDD[i]+tonS[i]+loy[i]+ENER[i]+autres[i];
+    ebe[i]=caHT[i]-totC[i]; amort[i]=amortAn/12; inter[i]=interetsAn/12; capital[i]=capitalAn/12;
+    resAv[i]=ebe[i]-amort[i]-inter[i]; tresoM[i]=ebe[i]-inter[i]-capital[i];
+  }
+  tresoF[0]=treso0+tresoM[0]; for(let i=1;i<12;i++)tresoF[i]=tresoF[i-1]+tresoM[i];
+  const N22=sum(resAv),N5=sum(caHT),N9=sum(salCDI),N10=sum(prime),N13=sum(coutCDD),N14=sum(tonS);
+  const N23=N22<=0?0:Math.min(N22,42500)*0.15+Math.max(0,N22-42500)*0.25, N24=N22-N23, N25=N5?(N9+N10+N13+N14)/N5:0;
+
+  // ===== Feuille Prévisionnel =====
+  const P={};
+  const MN=['Janv.','Févr.','Mars','Avril','Mai','Juin','Juil.','Août','Sept.','Oct.','Nov.','Déc.'];
+  P['A1']=S_('Poste'); MC.forEach((c,i)=>P[c+'1']=S_(MN[i])); P['N1']=S_('Total '+y);
+  P['A2']=S_('Jours ouverts (pilotés par l\'appli)'); MC.forEach((c,i)=>P[c+'2']=N_(jours[i])); P['N2']=FV('SUM(B2:M2)',sum(jours));
+  P['A3']=S_('CA moyen par jour TTC'); MC.forEach((c,i)=>P[c+'3']=FV('IF('+c+'2=0,0,'+c+'4/'+c+'2)',jours[i]?caTTC[i]/jours[i]:0,EUR));
+  P['A4']=S_('CA TTC (saisi depuis tes prévisions)'); MC.forEach((c,i)=>P[c+'4']=N_(caTTC[i],EUR)); P['N4']=FV('SUM(B4:M4)',sum(caTTC),EUR);
+  P['A5']=S_('CA HT'); MC.forEach((c,i)=>P[c+'5']=FV(c+'4/(1+\'Hypothèses\'!$B$3)',caHT[i],EUR)); P['N5']=FV('SUM(B5:M5)',N5,EUR);
+  P['A6']=S_('Couverts estimés'); MC.forEach((c,i)=>P[c+'6']=FV(c+'4/\'Hypothèses\'!$B$2',couv[i],EUR)); P['N6']=FV('SUM(B6:M6)',sum(couv),EUR);
+  P['A7']=S_('Couverts par jour'); MC.forEach((c,i)=>P[c+'7']=FV('IF('+c+'2=0,0,'+c+'6/'+c+'2)',jours[i]?couv[i]/jours[i]:0,EUR));
+  P['A8']=S_('Matière'); MC.forEach((c,i)=>P[c+'8']=FV(c+'5*\'Hypothèses\'!$B$4',mat[i],EUR)); P['N8']=FV('SUM(B8:M8)',sum(mat),EUR);
+  P['A9']=S_('Salaires CDI'); MC.forEach((c,i)=>P[c+'9']=FV('IF('+(i+1)+'>=\'Hypothèses\'!$B$7,\'Hypothèses\'!$B$6*\'Hypothèses\'!$B$9,0)',salCDI[i],EUR)); P['N9']=FV('SUM(B9:M9)',N9,EUR);
+  P['A10']=S_('Prime d\'octobre CDI'); MC.forEach((c,i)=>P[c+'10']=(i+1===10)?FV('\'Hypothèses\'!$B$6*\'Hypothèses\'!$B$11',prime[i],EUR):N_(0,EUR)); P['N10']=FV('SUM(B10:M10)',N10,EUR);
+  P['A11']=S_('CDD conseillés (règle de CA HT/heure)'); MC.forEach((c,i)=>P[c+'11']=FV('MAX(0,'+c+'5/\'Hypothèses\'!$B$5-\'Hypothèses\'!$B$6*151.67)/151.67',Math.max(0,caHT[i]/caMinH-nbCdi*151.67)/151.67));
+  P['A12']=S_('CDD retenus (pilotés par l\'appli)'); MC.forEach((c,i)=>P[c+'12']=N_(cdd[i]));
+  P['A13']=S_('Coût CDD'); MC.forEach((c,i)=>P[c+'13']=FV(c+'12*\'Hypothèses\'!$B$12',coutCDD[i],EUR)); P['N13']=FV('SUM(B13:M13)',N13,EUR);
+  P['A14']=S_('Ton salaire'); MC.forEach((c,i)=>P[c+'14']=FV('IF('+(i+1)+'>=\'Hypothèses\'!$B$14,\'Hypothèses\'!$B$13,0)',tonS[i],EUR)); P['N14']=FV('SUM(B14:M14)',N14,EUR);
+  P['A15']=S_('Loyer + charges'); MC.forEach((c,i)=>P[c+'15']=FV('IF('+(i+1)+'>=\'Hypothèses\'!$B$17,\'Hypothèses\'!$B$15+\'Hypothèses\'!$B$16,0)',loy[i],EUR)); P['N15']=FV('SUM(B15:M15)',sum(loy),EUR);
+  P['A16']=S_('Énergie (à modifier)'); MC.forEach((c,i)=>P[c+'16']=N_(ENER[i],EUR)); P['N16']=FV('SUM(B16:M16)',sum(ENER),EUR);
+  P['A17']=S_('Autres charges'); MC.forEach((c,i)=>P[c+'17']=FV('\'Hypothèses\'!$B$18+'+c+'5*\'Hypothèses\'!$B$19',autres[i],EUR)); P['N17']=FV('SUM(B17:M17)',sum(autres),EUR);
+  P['A18']=S_('Total charges d\'exploitation'); MC.forEach((c,i)=>P[c+'18']=FV(c+'8+'+c+'9+'+c+'10+'+c+'13+'+c+'14+'+c+'15+'+c+'16+'+c+'17',totC[i],EUR)); P['N18']=FV('SUM(B18:M18)',sum(totC),EUR);
+  P['A19']=S_('EBE'); MC.forEach((c,i)=>P[c+'19']=FV(c+'5-'+c+'18',ebe[i],EUR)); P['N19']=FV('SUM(B19:M19)',sum(ebe),EUR);
+  P['A20']=S_('Amortissements'); MC.forEach((c,i)=>P[c+'20']=FV('\'Hypothèses\'!$B$20/12',amort[i],EUR)); P['N20']=FV('SUM(B20:M20)',sum(amort),EUR);
+  P['A21']=S_('Intérêts d\'emprunt'); MC.forEach((c,i)=>P[c+'21']=FV('\'Hypothèses\'!$B$21/12',inter[i],EUR)); P['N21']=FV('SUM(B21:M21)',sum(inter),EUR);
+  P['A22']=S_('Résultat avant impôt'); MC.forEach((c,i)=>P[c+'22']=FV(c+'19-'+c+'20-'+c+'21',resAv[i],EUR)); P['N22']=FV('SUM(B22:M22)',N22,EUR);
+  P['A23']=S_('Impôt sur les sociétés (sur l\'année)'); P['N23']=FV('IF(N22<=0,0,MIN(N22,42500)*0.15+MAX(0,N22-42500)*0.25)',N23,EUR);
+  P['A24']=S_('RÉSULTAT NET'); P['N24']=FV('N22-N23',N24,EUR);
+  P['A25']=S_('Masse salariale (% du CA HT)'); P['N25']=FV('(N9+N10+N13+N14)/N5',N25,PCT);
+  P['A27']=S_('Capital d\'emprunt remboursé'); MC.forEach((c,i)=>P[c+'27']=FV('\'Hypothèses\'!$B$22/12',capital[i],EUR)); P['N27']=FV('SUM(B27:M27)',sum(capital),EUR);
+  P['A28']=S_('Trésorerie du mois (avant TVA et IS)'); MC.forEach((c,i)=>P[c+'28']=FV(c+'19-'+c+'21-'+c+'27',tresoM[i],EUR)); P['N28']=FV('SUM(B28:M28)',sum(tresoM),EUR);
+  P['A29']=S_('Trésorerie en fin de mois'); P['B29']=FV('\'Hypothèses\'!$B$23+B28',tresoF[0],EUR);
+  for(let i=1;i<12;i++)P[MC[i]+'29']=FV(MC[i-1]+'29+'+MC[i]+'28',tresoF[i],EUR); P['N29']=FV('M29',tresoF[11],EUR);
+  P['!ref']='A1:N29'; P['!cols']=[{wch:40}].concat(MC.map(()=>({wch:11}))).concat([{wch:13}]);
+
+  // ===== Feuille Hypothèses =====
+  const H={};
+  H['A1']=S_('Hypothèse');H['B1']=S_('Valeur');H['C1']=S_('Explication');
+  H['A2']=S_('Ticket moyen TTC (€)');H['B2']=N_(tm,EUR);H['C2']=S_('Piloté par l\'appli · sert à estimer les couverts');
+  H['A3']=S_('TVA moyenne');H['B3']=N_(0.11,PCT);H['C3']=S_('CA HT = CA TTC ÷ (1 + TVA)');
+  H['A4']=S_('Coût matière (% du CA HT)');H['B4']=N_(0.30,PCT);H['C4']=S_('Ta cible');
+  H['A5']=S_('CA HT minimum par équipier et par heure (€)');H['B5']=N_(150);H['C5']=S_('Sert aux CDD conseillés');
+  H['A6']=S_('Nombre de CDI');H['B6']=N_(nbCdi);H['C6']=S_('Piloté par l\'appli (hors toi)');
+  H['A7']=S_('CDI payés à partir du mois n°');H['B7']=N_(3);H['C7']=S_('3 = mars, 4 = avril');
+  H['A8']=S_('Salaire net d\'un CDI par mois (€)');H['B8']=FV('(B27+B29+B31)/3',cdiNet,EUR);H['C8']=S_('Moyenne des 3 CDI (détail en bas)');
+  H['A9']=S_('Coût employeur d\'un CDI par mois (€)');H['B9']=FV('(B28+B30+B32)/3',cdiCost,EUR);H['C9']=S_('Moyenne des 3 CDI (détail en bas)');
+  H['A10']=S_('Prime d\'octobre (en mois de salaire net)');H['B10']=N_(2);H['C10']=S_('Versée si les résultats sont là');
+  H['A11']=S_('Coût de la prime par CDI (€)');H['B11']=FV('B8*B10/(1-0.097*0.9825)',primeCost,EUR);H['C11']=S_('Intéressement : CSG-CRDS salarié seulement');
+  H['A12']=S_('Coût employeur d\'un CDD temps plein par mois (€)');H['B12']=N_(2250);H['C12']=S_('SMIC + charges + 10 % CP');
+  H['A13']=S_('Ton salaire, coût par mois (€)');H['B13']=N_(4350);
+  H['A14']=S_('Ton salaire à partir du mois n°');H['B14']=N_(5);H['C14']=S_('Mai, après l\'arrêt des audits BK');
+  H['A15']=S_('Loyer HT par mois (€)');H['B15']=N_(1900);
+  H['A16']=S_('Charges locatives HT par mois (€)');H['B16']=N_(900);
+  H['A17']=S_('Loyer payé à partir du mois n°');H['B17']=N_(1);H['C17']=S_('Mets 3 si le bail démarre en mars');
+  H['A18']=S_('Autres charges fixes par mois (€)');H['B18']=N_(2000);H['C18']=S_('Compta, assurances, logiciels, banque');
+  H['A19']=S_('Autres charges variables (% du CA HT)');H['B19']=N_(0.05,PCT);H['C19']=S_('Frais CB, consommables, pub');
+  H['A20']=S_('Amortissements par an (€)');H['B20']=N_(30000);H['C20']=S_('Sur 237 300 € d\'investissement');
+  H['A21']=S_('Intérêts d\'emprunt par an (€)');H['B21']=N_(11000);H['C21']=S_('1re année');
+  H['A22']=S_('Capital d\'emprunt remboursé par an (€)');H['B22']=N_(36000);H['C22']=S_('Sort de la trésorerie, pas du résultat');
+  H['A23']=S_('Trésorerie au 1er janvier (€)');H['B23']=N_(20000);H['C23']=S_('Fonds de roulement');
+  H['A26']=S_('DÉTAIL DES 3 CDI');
+  H['A27']=S_('Équipier CDI : salaire net par mois (€)');H['B27']=N_(1445);H['C27']=S_('35 h au SMIC');
+  H['A28']=S_('Équipier CDI : coût employeur par mois (€)');H['B28']=N_(2000);H['C28']=S_('Réduction générale au max');
+  H['A29']=S_('Ta femme : salaire net par mois (€)');H['B29']=N_(1650);H['C29']=S_('39 h, dont 4 h sup +10 %');
+  H['A30']=S_('Ta femme : coût employeur par mois (€)');H['B30']=N_(2200);H['C30']=S_('À confirmer avec Exco');
+  H['A31']=S_('Ton fils : salaire net par mois (€)');H['B31']=N_(1650);H['C31']=S_('39 h, dont 4 h sup +10 %');
+  H['A32']=S_('Ton fils : coût employeur par mois (€)');H['B32']=N_(2200);H['C32']=S_('À confirmer avec Exco');
+  H['!ref']='A1:C32'; H['!cols']=[{wch:46},{wch:12},{wch:42}];
+
+  // ===== Feuille Capacité =====
+  const CAP={};
+  CAP['A1']=S_('Places en salle');CAP['B1']=N_(86);
+  CAP['A2']=S_('Places en terrasse');CAP['B2']=N_(124);
+  CAP['A3']=S_('Ticket moyen TTC (onglet Hypothèses)');CAP['B3']=FV('\'Hypothèses\'!B2',tm,EUR);
+  CAP['A5']=S_('Calcul du CA par mois (cases à modifier)');
+  CAP['A6']=S_('Mois');CAP['B6']=S_('Jours ouverts');CAP['C6']=S_('Terrasse utilisée');CAP['D6']=S_('Places utilisables');CAP['E6']=S_('Rotations midi');CAP['F6']=S_('Rotations soir');CAP['G6']=S_('Remplissage');CAP['H6']=S_('Couverts par jour');CAP['I6']=S_('CA par jour TTC');CAP['J6']=S_('CA du mois TTC');
+  const capRef={};
+  [[7,'D',3,0.2,1,1.5,0.3,'Mars'],[8,'E',4,0.4,1,1.5,0.3,'Avril'],[9,'F',5,0.7,1.5,1.5,0.25,'Mai'],[10,'G',6,1,1.5,2,0.35,'Juin'],[11,'H',7,1,1.5,2,0.65,'Juillet'],[12,'I',8,1,1.5,2,0.65,'Août'],[13,'J',9,1,1.5,2,0.35,'Septembre'],[14,'K',10,0.3,1,1.5,0.3,'Octobre']].forEach(a=>{
+    const r=a[0],pc=a[1],mo=a[2],ter=a[3],rm=a[4],rs=a[5],rem=a[6],lab=a[7];
+    const jr=mv[mo].ouverts, places=86+124*ter, couvJ=Math.round(places*(rm+rs)*rem), caJ=couvJ*tm, caM=jr*caJ;
+    capRef[r]={ter,rm,rs};
+    CAP['A'+r]=S_(lab);CAP['B'+r]=FV('\'Prévisionnel\'!'+pc+'2',jr);CAP['C'+r]=N_(ter,PCT);CAP['D'+r]=FV('$B$1+$B$2*C'+r,places);CAP['E'+r]=N_(rm);CAP['F'+r]=N_(rs);CAP['G'+r]=N_(rem,PCT);CAP['H'+r]=FV('ROUND(D'+r+'*(E'+r+'+F'+r+')*G'+r+',0)',couvJ);CAP['I'+r]=FV('H'+r+'*$B$3',caJ,EUR);CAP['J'+r]=FV('B'+r+'*I'+r,caM,EUR);
+  });
+  const capJours=[7,8,9,10,11,12,13,14].map(r=>(+CAP['B'+r].v||0));
+  const capCouv=[7,8,9,10,11,12,13,14].map(r=>(+CAP['H'+r].v||0));
+  const capCaM=[7,8,9,10,11,12,13,14].map(r=>(+CAP['J'+r].v||0));
+  CAP['A15']=S_('Total saison');CAP['B15']=FV('SUM(B7:B14)',sum(capJours));CAP['H15']=FV('SUMPRODUCT(B7:B14,H7:H14)',capJours.reduce((s,j,k)=>s+j*capCouv[k],0));CAP['J15']=FV('SUM(J7:J14)',sum(capCaM),EUR);
+  CAP['!ref']='A1:J15'; CAP['!cols']=[{wch:26},{wch:13},{wch:16},{wch:17},{wch:13},{wch:12},{wch:12},{wch:16},{wch:15},{wch:16}];
+
+  // ===== Feuille Estimation (repère / cross-check) =====
+  const EST={};
+  EST['A1']=S_('Couverts touristes par jour en août (référence)');EST['B1']=N_(600);EST['C1']=S_('480 prudent · 650 ambitieux');EST['E1']=S_('Part des couverts qui prennent des moules');EST['F1']=N_(0.8,PCT);
+  EST['A2']=S_('Ticket moyen TTC (onglet Hypothèses)');EST['B2']=FV('\'Hypothèses\'!B2',tm,EUR);EST['E2']=S_('Kg de moules par mangeur');EST['F2']=N_(1.5);
+  EST['A3']=S_('Couverts en plus par soir de concert');EST['B3']=N_(150);EST['C3']=S_('Limité aux places libres restantes');
+  EST['A4']=S_('Rotation en plus le soir grâce à l\'appli de commande');EST['B4']=N_(0.3);EST['C4']=S_('Pas d\'attente pour commander/payer');
+  EST['A5']=S_('Remplissage maximum réaliste');EST['B5']=N_(0.85,PCT);EST['C5']=S_('Tables de 4 occupées à 2 ou 3');
+  EST['A7']=S_('Estimation du CA par mois (cases à modifier)');
+  EST['A8']=S_('Mois');EST['B8']=S_('Jours ouverts');EST['C8']=S_('Fréquentation station');EST['D8']=S_('Météo');EST['E8']=S_('Couverts touristes / jour');EST['F8']=S_('Couverts locaux / jour');EST['G8']=S_('Concerts');EST['H8']=S_('Couverts demandés / jour');EST['I8']=S_('Capacité max / jour');EST['J8']=S_('Couverts retenus / jour');EST['K8']=S_('CA du mois TTC');EST['L8']=S_('Moules / jour (kg)');EST['M8']=S_('Moules du mois (kg)');
+  const estK=[];
+  [[9,'D',3,0.1,0.7,50,0,7,'Mars'],[10,'E',4,0.2,0.8,45,0,8,'Avril'],[11,'F',5,0.25,0.9,30,0,9,'Mai'],[12,'G',6,0.47,1,30,0,10,'Juin'],[13,'H',7,0.8,1,20,2,11,'Juillet'],[14,'I',8,1,1,20,4,12,'Août'],[15,'J',9,0.45,0.95,30,0,13,'Septembre'],[16,'K',10,0.15,0.8,45,0,14,'Octobre']].forEach(a=>{
+    const r=a[0],pc=a[1],mo=a[2],freq=a[3],met=a[4],loc=a[5],conc=a[6],cr=a[7],lab=a[8];
+    const jr=mv[mo].ouverts, cf=capRef[cr];
+    const tour=Math.round(600*freq*met), dem=tour+loc;
+    const capMax=Math.round((86+124*cf.ter)*(cf.rm+cf.rs+0.3)*0.85);
+    const ret=Math.min(dem,capMax);
+    const K=(jr*ret+conc*Math.min(150,Math.max(0,capMax-ret)))*tm;
+    const L=Math.round(ret*0.8*1.5), Mo=Math.round(K/tm*0.8*1.5);
+    estK[r]={K,conc,jr,Mo};
+    EST['A'+r]=S_(lab);EST['B'+r]=FV('\'Prévisionnel\'!'+pc+'2',jr);EST['C'+r]=N_(freq,PCT);EST['D'+r]=N_(met,PCT);EST['E'+r]=FV('ROUND($B$1*C'+r+'*D'+r+',0)',tour);EST['F'+r]=N_(loc);EST['G'+r]=N_(conc);EST['H'+r]=FV('E'+r+'+F'+r,dem);EST['I'+r]=FV('ROUND((\'Capacité\'!$B$1+\'Capacité\'!$B$2*\'Capacité\'!C'+cr+')*(\'Capacité\'!E'+cr+'+\'Capacité\'!F'+cr+'+$B$4)*$B$5,0)',capMax);EST['J'+r]=FV('MIN(H'+r+',I'+r+')',ret);EST['K'+r]=FV('(B'+r+'*J'+r+'+G'+r+'*MIN($B$3,MAX(0,I'+r+'-J'+r+')))*$B$2',K,EUR);EST['L'+r]=FV('ROUND(J'+r+'*$F$1*$F$2,0)',L);EST['M'+r]=FV('ROUND(K'+r+'/$B$2*$F$1*$F$2,0)',Mo);
+  });
+  const estRows=[9,10,11,12,13,14,15,16];
+  const sK=estRows.reduce((s,r)=>s+estK[r].K,0), sJ=estRows.reduce((s,r)=>s+estK[r].jr,0), sG=estRows.reduce((s,r)=>s+estK[r].conc,0), sM=estRows.reduce((s,r)=>s+estK[r].Mo,0);
+  EST['A17']=S_('Total saison');EST['B17']=FV('SUM(B9:B16)',sJ);EST['G17']=FV('SUM(G9:G16)',sG);EST['J17']=FV('K17/$B$2',sK/tm);EST['K17']=FV('SUM(K9:K16)',sK,EUR);EST['M17']=FV('SUM(M9:M16)',sM);
+  EST['A19']=S_('REPÈRES');
+  EST['A20']=S_('Le Rocalamar (Saint-Pierre-la-Mer)');EST['B20']=N_(1400000);EST['C20']=S_('CA annuel, 110 places → ≈ 12 700 €/place');
+  EST['A21']=S_('Côté Sud');EST['B21']=N_(1400000);EST['C21']=S_('CA annuel, 90 places → ≈ 15 600 €/place');
+  EST['A22']=S_('Le Bisou (voisin), mi-juin à mi-sept.');EST['B22']=N_(350000);EST['C22']=S_('≈ 3 800 €/jour sur ≈ 92 jours');
+  EST['A23']=S_('Grand Narbonne (zone de chalandise)');EST['B23']=N_(136925);EST['C23']=S_('Habitants');
+  EST['A24']=S_('Occupation littoral : juin/juil./août');EST['C24']=S_('≈ 41 % / 70 % / 87 % (CRTL Occitanie 2025)');
+  EST['A25']=S_('Moule & Smile : CA estimé');EST['B25']=FV('K17',sK,EUR);EST['C25']=S_('Avec le repère d\'août en B1');
+  EST['A26']=S_('Moule & Smile : CA par place assise');EST['B26']=FV('K17/(\'Capacité\'!B1+\'Capacité\'!B2)',sK/210,EUR);EST['C26']=S_('À comparer Rocalamar / Côté Sud');
+  EST['!ref']='A1:M26'; EST['!cols']=[{wch:40},{wch:12},{wch:36}].concat('DEFGHIJKLM'.split('').map(()=>({wch:12})));
+
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,P,'Prévisionnel');
+  XLSX.utils.book_append_sheet(wb,H,'Hypothèses');
+  XLSX.utils.book_append_sheet(wb,CAP,'Capacité');
+  XLSX.utils.book_append_sheet(wb,EST,'Estimation');
+  wb.Workbook={CalcPr:{fullCalcOnLoad:true}};
+  XLSX.writeFile(wb,'Previsionnel_Moule_Smile_'+y+'.xlsx');
 }
 // Équipe de simulation construite d'après le tableau des effectifs
 function agSimEquipePeriodes(){
