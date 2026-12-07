@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 09:55</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 10:20</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -2353,6 +2353,14 @@ const PRINT_CSS='<style>@page{size:A4 landscape;margin:8mm}'
  +'.plbar b{font-weight:700;font-size:8.2px}'
  +'.plh{opacity:.72;font-weight:500}'
  +'.plopen .pln{color:#92400e}'
+ +'.plstats{display:flex;gap:10px;margin:4px 0 9px;flex-wrap:nowrap}'
+ +'.plst{border:1px solid #cbd5e1;border-radius:5px;overflow:hidden;font-size:9px;flex:1 1 0;max-width:260px}'
+ +'.plst h4{margin:0;background:#0c4a6e;color:#fff;font-size:9.5px;padding:3px 8px;font-weight:700}'
+ +'.plmid h4{background:#155e75}'
+ +'.plst table{width:100%;border-collapse:collapse}'
+ +'.plst td{border-top:1px solid #eef2f7;padding:2px 8px}'
+ +'.plst td.v{text-align:right;font-weight:700}'
+ +'.prodko{color:#dc2626}.prodok{color:#16a34a}'
  +'</style>';
 // Grille d'impression propre : équipiers en lignes, heures en colonnes, barres fines avec le poste écrit dedans
 function friseImprimable(dk){
@@ -2392,8 +2400,26 @@ function friseImprimable(dk){
   opens.forEach(s=>{rows+='<div class="plr plopen"><div class="pln">🟨 À pourvoir</div><div class="plb" style="background:'+gridBg+'">'+barHtml(s,null)+'</div></div>';});
   const used=[...new Set([].concat(...emps.map(r=>r.sh.map(s=>s.poste||mainP(r.emp))),opens.map(s=>s.poste)).filter(Boolean))];
   const legend=used.map(id=>{const c=colOf(id);return '<span class="pllg" style="background:'+c[0]+';border-color:'+c[1]+';color:'+c[2]+'">'+(pIco[id]||'')+' '+id+'</span>';}).join('');
+  // Statistiques du jour : midi / journée / soir (heures + productivité)
+  const J=agJour(dk)||{}, coupure=(+AG().coupure||1020), prodMin=+AG().prodMin||0;
+  let hM=0,hS=0; const eM=new Set(),eS=new Set();
+  emps.forEach(r=>r.sh.forEach(s=>{const m1=Math.max(0,Math.min(s.e,coupure)-s.s),m2=Math.max(0,s.e-Math.max(s.s,coupure));hM+=m1;hS+=m2;if(m1>0)eM.add(r.emp.id);if(m2>0)eS.add(r.emp.id);}));
+  const hJ=hM+hS;
+  const hDur=t=>{const h=Math.floor(t/60),m=Math.round(t%60);return h+' h'+(m?' '+String(m).padStart(2,'0'):'');};
+  const prodCell=(ca2,t)=>{if(!t)return '<td class="v">—</td>';const p=Math.round(ca2/(t/60)),cls=prodMin&&p<prodMin?'prodko':(prodMin?'prodok':'');return '<td class="v '+cls+'">'+fNum(p)+' €/h</td>';};
+  const stBlock=(cls,titre,couv2,ca2,t,nbEq)=>'<div class="plst '+cls+'"><h4>'+titre+'</h4><table>'
+    +'<tr><td>Couverts</td><td class="v">'+fNum(couv2)+'</td></tr>'
+    +'<tr><td>CA</td><td class="v">'+fNum(ca2)+' €</td></tr>'
+    +'<tr><td>Heures</td><td class="v">'+hDur(t)+'</td></tr>'
+    +'<tr><td>Productivité</td>'+prodCell(ca2,t)+'</tr>'
+    +'<tr><td>Équipiers</td><td class="v">'+nbEq+'</td></tr></table></div>';
+  const stats='<div class="plstats">'
+    +stBlock('','🥣 Midi',J.midi||0,Math.round(J.caM||0),hM,eM.size)
+    +stBlock('plmid','📊 Journée',J.cov||0,Math.round(J.ca||0),hJ,new Set([...eM,...eS]).size)
+    +stBlock('','🌙 Soir',J.soir||0,Math.round(J.caS||0),hS,eS.size)+'</div>';
   return '<div class="print-page"><div class="pltitle">🗓️ Planning — '+fDate+(ca?' · CA prévu '+fNum(ca)+' €':'')+'</div>'
     +(legend?'<div style="margin-bottom:6px">'+legend+'</div>':'')
+    +stats
     +'<div class="plgrid" style="width:'+bodyW+'px">'+head+staff+rows+'</div></div>';
 }
 // Imprimer la grille du jour affiché
