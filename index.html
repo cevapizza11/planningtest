@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 08:05</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 08:15</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1044,7 +1044,7 @@ function agEffectifsHtml(){
     <div style="font-size:12px;margin-top:8px;color:${E.cdiNonFaites>1?'var(--red)':'var(--green)'}">${E.cdiNonFaites>1?`⛔ ${hs(E.cdiNonFaites)} h de CDI ne pourront pas être placées sur la saison (soit ${hs(E.cdiNonFaites/Math.max(1,E.nC))} h par CDI, payées sans être travaillées) : il y a plus d'heures de CDI que de besoin, même en les rattrapant l'été.`:`✔ Les ${hs(E.objectif)} h de saison des ${E.nC} CDI trouvent toutes leur place.`}</div>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
       <button class="btn-sec" onclick="agAppliquerConseils()">✨ Appliquer les CDD conseillés</button>
-      ${typeof TEST_MODE!=='undefined'&&TEST_MODE?'<button class="btn-sec" onclick="agSimEquipePeriodes()">👥 Charger cette équipe en simulation</button>':''}
+      ${typeof TEST_MODE!=='undefined'&&TEST_MODE?'<button class="btn-sec" onclick="agSimEquipePeriodes()">👥 Créer l\'équipe de simulation</button><button class="btn-sec" onclick="agSimPrevisionnel()">📅 Générer le prévisionnel saison</button>':''}
     </div>
     <div style="font-size:11px;color:var(--muted);margin-top:6px">Calcul sur une météo « beau » et les couverts moyens du mois. Extras : ${a.extraH} h par jour de présence. CDD : ${35} h par semaine (jusqu'à ${35+(+a.depasse||0)} h). CA du mois = couverts/jour × jours ouverts × ticket moyen (${tm} €). Le planning de chaque semaine, lui, utilise les vrais couverts et la vraie météo.</div>
   </div>`;
@@ -1062,6 +1062,19 @@ function agSimEquipePeriodes(){
   for(let k=1;k<=maxE;k++){const r=range(k,'extra');if(!r)continue;const dh={};DISPO_JOURS.forEach((j,i)=>{dh[j.k]=(a.extraJours||[]).includes(i+1)?[{s:0,e:1440}]:[];});
     L.push({id:'sim_'+(++n),prenom:'Extra',nom:String(k),postes:['Salle','Plonge','Bar','Frite'].map(pidOr),heures:(a.extraJours||[]).length*(+a.extraH||9),type:'CDD',debut:`${y}-${p2(r[0])}-01`,fin:iso(new Date(y,r[1],0)),dispoH:dh});}
   S.simEmps=L;rebuildEmps();autoSave();renderAgent();
+}
+// Génère un prévisionnel de simulation sur toute l'année (copie de test) depuis les couverts du tableau × ticket moyen
+function agSimPrevisionnel(){
+  const a=AG(),y=MON.getFullYear(),tm=+S.par.ticketMoyen||25;
+  if(!confirm(`Générer le prévisionnel de simulation sur ${y} ?\n\nChaque jour ouvert prend : couverts du mois × ticket moyen (${tm} €). Ça remplace le prévisionnel actuel de cette copie de test (le vrai planning n'est pas touché).`))return;
+  let nb=0;
+  for(let m=1;m<=12;m++){const p=a.periodes[m];if(!p||p.jeu==='ferme')continue;const couv=+p.couv||0;if(!couv)continue;
+    const nd=new Date(y,m,0).getDate();
+    for(let d=1;d<=nd;d++){const dt=new Date(y,m-1,d),jn=dt.getDay()||7;if(!(p.jours||[]).includes(jn))continue;
+      S.fc[iso(dt)]={ca:Math.round(couv*tm),ticketMoyen:tm,source:'sim'};nb++;}
+  }
+  autoSave();renderAgent();
+  alert(`📅 Prévisionnel de simulation généré : ${nb} jour(s) remplis sur ${y}.\n\nLe planning tourne maintenant sur ces chiffres (couverts du tableau × ticket moyen). Va dans l'onglet Planning et ⚡ Générer pour voir.`);
 }
 function agSimCharger(n){
   const mix=[['Moule','Frite','Plonge'],['Frite','Moule','Plonge'],['Salle','Bar','Plonge'],['Bar','Salle'],['Salle','Plonge','Frite'],['Moule','Salle','Plonge']];
@@ -1164,8 +1177,8 @@ function renderAgent(){
   </div>
   ${test?`<div class="card" style="padding:10px 12px;margin-bottom:10px;border-color:var(--orange)">
     <div style="font-size:12px;color:var(--orange);font-weight:700">🧪 Copie de test</div>
-    <div style="font-size:12px;color:var(--text-2);margin:4px 0 8px">Le planning, les trames et les réglages de cette copie sont séparés de la vraie appli. L'équipe et les absences sont les vraies (lecture seule ici). ${(S.simEmps||[]).length?`<b>${S.simEmps.length} équipiers de simulation</b> sont chargés (Employé 1 à ${S.simEmps.length}, 35 h, 2 ou 3 postes chacun : 1 à 4 en CDI annualisés, 5 en CDD de mai à septembre, les suivants en CDD de juin à septembre).`:'Tu peux charger une équipe de simulation pour essayer sans vrais noms.'}</div>
-    <div class="row" style="gap:6px;flex-wrap:wrap">${[4,5,16,18,20].map(n=>`<button class="btn-sec" onclick="agSimCharger(${n})">👥 ${n} équipiers de simulation</button>`).join('')}${(S.simEmps||[]).length?'<button class="btn-sec" style="color:var(--red)" onclick="agSimRetirer()">Retirer la simulation</button>':''}</div>
+    <div style="font-size:12px;color:var(--text-2);margin:4px 0 8px">Le planning, les trames et les réglages de cette copie sont séparés de la vraie appli. L'équipe et les absences sont les vraies (lecture seule ici). ${(S.simEmps||[]).length?`<b>${S.simEmps.length} équipiers de simulation</b> construits depuis ton tableau des besoins ci-dessous (${a.nbCdi} CDI annualisés + les CDD/extras selon les mois où tu en as besoin).`:'Crée une équipe de simulation à partir de ton tableau des besoins, et génère un prévisionnel pour faire tourner le planning sur des chiffres réalistes — sans toucher au réel.'}</div>
+    <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn-pri" onclick="agSimEquipePeriodes()">👥 Créer l'équipe de simulation depuis le tableau (CDI + CDD)</button><button class="btn-sec" onclick="agSimPrevisionnel()">📅 Générer le prévisionnel de la saison</button>${(S.simEmps||[]).length?'<button class="btn-sec" style="color:var(--red)" onclick="agSimRetirer()">Retirer la simulation</button>':''}</div>
     ${(S.simEmps||[]).length?`<label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-2);margin-top:8px;cursor:pointer"><input type="checkbox" id="ag-simseul" ${S.simSeul!==false?'checked':''} onchange="agSimSeul(this.checked)"> Utiliser seulement l'équipe de simulation (tes vrais équipiers sont cachés dans cette copie, pas supprimés)</label>`:''}
   </div>`:''}
   <div class="card" style="padding:10px 12px;margin-bottom:10px">
