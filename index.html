@@ -220,7 +220,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 09:00</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 09:10</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1890,7 +1890,8 @@ function renderPlanning(){
       <div style="flex:1;text-align:center;min-width:110px"><div style="font-weight:700;font-size:13px;color:var(--text)">${fWk(MON)}</div></div>
       <button class="btn-sec" onclick="changeWeek(1)" style="font-size:17px;padding:6px 10px">›</button>
       <button class="btn-sec" onclick="goToday()" style="font-size:11px">Auj.</button>
-      <button class="btn-sec" onclick="printPlanning()" style="font-size:12px" title="Imprimer la frise du jour">🖨️</button>
+      <button class="btn-sec" onclick="printPlanning()" style="font-size:12px" title="Imprimer la frise du jour affiché">🖨️ Jour</button>
+      <button class="btn-sec" onclick="printPlanningSemaine()" style="font-size:12px" title="Imprimer toutes les frises de la semaine">🖨️ Sem.</button>
       <button class="btn-sec" onclick="toggleZoom()" style="font-size:12px" title="Changer la taille du planning">${ZOOM==='fit'?'🔎 Agrandir':'🔍 Journée entière'}</button>
       <button class="btn-sec" onclick="openDispoTable()" style="font-size:12px">🗓️ Dispos</button>
       <button class="btn-sec" onclick="pickTrameAndApply()" style="font-size:12px;border-color:var(--gold);color:var(--orange)">📥 Trame</button>
@@ -2165,22 +2166,24 @@ function renderPosition(){
     </div>`;
 }
 function printPosition(){const p=document.getElementById('pos-plan');if(!p)return;doPrint(`<div class="print-page">${p.outerHTML}</div>`);}
-// Impression de la frise horaire du jour (liste des équipiers + barres), mise à l'échelle pour tenir sur une page paysage
-function printPlanning(){
-  const src=document.querySelector('.tl-outer');
-  if(!src){alert('Ouvre un jour avec du planning avant d\'imprimer.');return;}
-  const main=src.querySelector('#tl-main'), top=src.querySelector('#tl-top');
-  const w=Math.max(main?main.scrollWidth:0, src.offsetWidth)||800;
-  const h=(top?top.offsetHeight:0)+(main?main.scrollHeight:0)+4;
-  const target=1040, scale=w>target?target/w:1;
-  const clone=src.cloneNode(true);
-  clone.querySelectorAll('#tl-top,#tl-main').forEach(x=>{x.style.overflow='visible';x.style.width=w+'px';});
-  const fDate=new Date(SEL+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-  const html='<style>@page{size:A4 landscape;margin:8mm}</style><div class="print-page">'
-    +'<div style="font-size:16px;font-weight:800;margin-bottom:10px;text-transform:capitalize">🗓️ Planning — '+fDate+'</div>'
-    +'<div style="width:'+Math.ceil(w*scale)+'px;height:'+Math.ceil(h*scale)+'px;overflow:hidden">'
-    +'<div style="transform:scale('+scale+');transform-origin:top left;width:'+w+'px">'+clone.innerHTML+'</div></div></div>';
-  doPrint(html);
+// Frise horaire imprimable d'un jour (liste des équipiers + barres), mise à l'échelle pour tenir sur une page paysage
+function friseImprimable(dk){
+  const w=(typeof EC_W!=='undefined'?EC_W:130)+(typeof TL_W!=='undefined'?TL_W:((TL_E-TL_S)*PX))+20;
+  const scale=Math.min(2.2, 1040/w);
+  const fDate=new Date(dk+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  const fc=S.fc[dk]||{}, ca=+fc.ca||0;
+  let frise=buildTimeline(dk).replace(/overflow-x:auto/g,'overflow-x:visible').replace(/overflow:auto/g,'overflow:visible');
+  return '<div class="print-page">'
+    +'<div style="font-size:16px;font-weight:800;margin-bottom:8px;text-transform:capitalize">🗓️ Planning — '+fDate+(ca?' · CA prévu '+fNum(ca)+' €':'')+'</div>'
+    +'<div style="zoom:'+scale+'">'+frise+'</div></div>';
+}
+// Imprimer la frise du jour affiché
+function printPlanning(){ doPrint('<style>@page{size:A4 landscape;margin:8mm}</style>'+friseImprimable(SEL)); }
+// Imprimer toutes les frises de la semaine (une page par jour planifié)
+function printPlanningSemaine(){
+  const jours=days().map(iso).filter(dk=>S.emps.some(e=>shifts(dk,e.id).length)||openSlots(dk).length);
+  if(!jours.length){alert('Aucun planning à imprimer sur cette semaine.');return;}
+  doPrint('<style>@page{size:A4 landscape;margin:8mm}</style>'+jours.map(friseImprimable).join(''));
 }
 
 // ═══════════════════════════════════
