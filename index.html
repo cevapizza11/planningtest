@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 09:50</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 09:55</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -2346,6 +2346,9 @@ const PRINT_CSS='<style>@page{size:A4 landscape;margin:8mm}'
  +'.pln{width:140px;flex:0 0 140px;padding:0 6px;font-weight:600;color:#1e293b;border-right:1px solid #cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9px;display:flex;align-items:center}'
  +'.plb{position:relative;flex:1 1 auto}'
  +'.plt{position:absolute;top:4px;font-size:8px;color:#64748b}'
+ +'.plstaff{height:15px;background:#f8fafc}'
+ +'.plstaff .pln{font-size:8px;color:#475569;font-weight:600}'
+ +'.plsn{position:absolute;top:2px;font-size:9px;font-weight:700;color:#0c4a6e;transform:translateX(-50%)}'
  +'.plbar{position:absolute;top:3px;height:18px;border:1px solid;border-radius:3px;padding:0 4px;font-size:8px;line-height:16px;white-space:nowrap;overflow:hidden;display:flex;align-items:center;gap:4px;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
  +'.plbar b{font-weight:700;font-size:8.2px}'
  +'.plh{opacity:.72;font-weight:500}'
@@ -2380,6 +2383,10 @@ function friseImprimable(dk){
   let head='<div class="plr plhd"><div class="pln"></div><div class="plb">';
   for(let h=mn;h<=mx;h+=60){head+='<span class="plt" style="left:'+((h-mn)*ppm)+'px">'+hm(h)+'</span>';}
   head+='</div></div>';
+  // Ligne effectif par heure : nombre d'équipiers planifiés sur chaque heure
+  let staff='<div class="plr plstaff"><div class="pln">👥 par heure</div><div class="plb">';
+  for(let h=mn;h<mx;h+=60){const n=emps.filter(r=>r.sh.some(s=>s.s<h+60&&s.e>h)).length;staff+='<span class="plsn" style="left:'+((h-mn)*ppm+30*ppm)+'px">'+n+'</span>';}
+  staff+='</div></div>';
   let rows='';
   emps.forEach(r=>{let bars='';r.sh.forEach(s=>bars+=barHtml(s,r.emp));rows+='<div class="plr"><div class="pln">'+r.nom+'</div><div class="plb" style="background:'+gridBg+'">'+bars+'</div></div>';});
   opens.forEach(s=>{rows+='<div class="plr plopen"><div class="pln">🟨 À pourvoir</div><div class="plb" style="background:'+gridBg+'">'+barHtml(s,null)+'</div></div>';});
@@ -2387,7 +2394,7 @@ function friseImprimable(dk){
   const legend=used.map(id=>{const c=colOf(id);return '<span class="pllg" style="background:'+c[0]+';border-color:'+c[1]+';color:'+c[2]+'">'+(pIco[id]||'')+' '+id+'</span>';}).join('');
   return '<div class="print-page"><div class="pltitle">🗓️ Planning — '+fDate+(ca?' · CA prévu '+fNum(ca)+' €':'')+'</div>'
     +(legend?'<div style="margin-bottom:6px">'+legend+'</div>':'')
-    +'<div class="plgrid" style="width:'+bodyW+'px">'+head+rows+'</div></div>';
+    +'<div class="plgrid" style="width:'+bodyW+'px">'+head+staff+rows+'</div></div>';
 }
 // Imprimer la grille du jour affiché
 function printPlanning(){
