@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.07/12/2026 10:20</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 08:35</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1363,12 +1363,11 @@ function renderAgent(){
     ${J.some(j=>j.baisseM||j.baisseS)?`<div style="font-size:12px;color:var(--gold);margin-top:6px">↓ Niveau baissé pour tenir ${a.prodMin} € de CA par heure d'équipier (contrôle ${a.prodMode==='service'?'sur chaque service':'sur la journée'}).</div>`:''}
     ${J.some(j=>j.ko)?`<div style="font-size:12px;color:var(--red);margin-top:4px">⛔ ${J.filter(j=>j.ko).length} jour(s) restent sous ${a.prodMin} €/h même au plus bas niveau possible : allège la trame Mini ou revois les couverts.</div>`:''}
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">
-      <button class="btn-pri" id="ag-go" onclick="agProposer('completer')" style="background:linear-gradient(135deg,var(--gold),var(--amber));color:#111">🤖 Proposer le planning</button>
-      <button class="btn-sec" onclick="agProposer('zero')">Repartir de zéro</button>
+      <button class="btn-pri" id="ag-go" onclick="genSemaine()" style="background:linear-gradient(135deg,var(--gold),var(--amber));color:#111">⚡ Générer le planning</button>
       <button class="btn-sec" onclick="showTab('planning')">📅 Voir le planning</button>
       <button class="btn-sec" onclick="window.open('https://cevapizza11.github.io/prevision/','_blank')">🔮 Ouvrir les Prévisions ↗</button>
     </div>
-    <div style="font-size:11px;color:var(--muted);margin-top:6px">« Proposer » garde les créneaux déjà posés et complète. « Repartir de zéro » efface la semaine affichée avant de tout refaire. Les créneaux que personne ne peut tenir restent en 🟨 « À pourvoir ».</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">⚡ Générer : charge les trames des niveaux (midi / soir) de chaque jour, affecte les équipiers disponibles, et affiche les heures et équipiers manquants. Les créneaux que personne ne peut tenir restent en 🟨 « À pourvoir ». Résultat en brouillon : à valider ou annuler dans l'onglet Planning.</div>
   </div>
   ${agEffectifsHtml()}
   ${agCompteurHtml()}
@@ -1761,28 +1760,53 @@ function autoFillOpenSilent(dk){
 }
 
 let _genBackup=null;
+// Générateur unique : charge les trames → affecte les équipiers → calcule le manque (heures + équipiers)
 function genSemaine(){
-  pvInit();
-  const ds=days();
-  const openDays=ds.filter(d=>{const dk=iso(d);return(PV.cache[dk]&&Array.isArray(PV.cache[dk].creneaux)&&PV.cache[dk].creneaux.length)||(S.fc[dk]&&+S.fc[dk].ca>0);});
-  if(!openDays.length){alert("⚡ Générer — rien à générer\n\nAucune prévision ni CA sur cette semaine.\n\n1️⃣ Enregistre tes prévisions dans l'appli Prévisions (ou tape un CA par jour dans le planning)\n2️⃣ reviens cliquer sur ⚡ Générer.");return;}
-  const quoi=openDays.map(d=>fDay(d)).join(', ');
-  if(!confirm("⚡ Générer la semaine du "+fWk(MON)+" ?\n\nJours : "+quoi+"\n\n➡️ Le planning de ces jours sera RECRÉÉ à partir de tes prévisions (ce qui est posé actuellement sur ces jours sera remplacé).\n\nTu pourras tout annuler juste après avec ↺ Annuler.")) return;
+  if(!S.emps.length){alert("Aucun équipier actif.\n\nAjoute ton équipe (ou crée l'équipe de simulation) avant de générer.");return;}
+  const dks=days().map(iso);
+  const openDays=dks.filter(dk=>{const J=agJour(dk);return J.ouvert&&J.cov>0;});
+  if(!openDays.length){alert("⚡ Générer — rien à générer\n\nAucun couvert prévu sur les jours ouverts de cette semaine.\n\n1️⃣ Vérifie l'ouverture et les couverts dans l'onglet Prévisions (🤖)\n2️⃣ reviens cliquer sur ⚡ Générer.");return;}
+  const quoi=openDays.map(dk=>fDay(new Date(dk+'T12:00'))).join(', ');
+  if(!confirm("⚡ Générer la semaine du "+fWk(MON)+" ?\n\nJours : "+quoi+"\n\n➡️ Les trames des niveaux (midi / soir) sont chargées, puis les équipiers sont affectés dessus. Le planning de ces jours est RECRÉÉ.\n\nTu pourras tout annuler juste après avec ↺ Annuler.")) return;
   _genBackup={plan:JSON.parse(JSON.stringify(S.plan||{})),open:JSON.parse(JSON.stringify(S.open||{}))};
-  let totalOpen=0;
-  openDays.forEach(d=>{const dk=iso(d);
-    S.emps.forEach(e=>setShifts(dk,e.id,[]));         // on repart de zéro sur ce jour
-    const open=genOpenJour(dk);S.open[dk]=open;totalOpen+=open.length;
+  // 1) Charger les trames (midi + soir selon le niveau du jour) + créneaux fixes
+  const slotsByDay={},jours={};
+  openDays.forEach(dk=>{
+    const J=agJour(dk);jours[dk]=J;
+    const k=dowOf(dk);
+    const sl=agSlotsJour(dk,J).map(s=>({...s,id:uid()}));
+    getFixes().forEach(f=>{if(f.jours!=='all'&&Array.isArray(f.jours)&&!f.jours.includes(k))return;sl.push({id:uid(),poste:f.poste,s:f.s,e:f.e,fixe:true,label:f.label});});
+    slotsByDay[dk]=sl;
   });
-  let done=0,left=0;
-  openDays.forEach(d=>{const r=autoFillOpenSilent(iso(d));done+=r.done;left+=r.left;});
+  // 2) Affecter les équipiers disponibles (depuis zéro sur ces jours)
+  const R=agMoteur(slotsByDay,{},2500);
+  openDays.forEach(dk=>{
+    const fixeSig={};slotsByDay[dk].forEach(s=>{if(s.fixe)fixeSig[s.s+'|'+s.e+'|'+s.poste]=s.label||'';});
+    S.plan[dk]={};
+    Object.entries(R.np[dk]||{}).forEach(([eid,l])=>{if(l&&l.length)S.plan[dk][eid]=l.map(x=>{const sig=x.s+'|'+x.e+'|'+x.poste;return (sig in fixeSig)?{...x,fixe:true,...(fixeSig[sig]?{label:fixeSig[sig]}:{})}:x;});});
+    S.open[dk]=R.vides.filter(v=>v.dk===dk).map(v=>({id:uid(),poste:v.sl.poste,s:v.sl.s,e:v.sl.e,...(v.sl.fixe?{fixe:true}:{}),...(v.sl.label?{label:v.sl.label}:{})}));
+  });
+  // 3) Calcul du manque : heures et équipiers manquants
+  let manqueMin=0,manqueN=0,totalMin=0;
+  const parJour=openDays.map(dk=>{
+    slotsByDay[dk].forEach(s=>totalMin+=s.e-s.s);
+    const o=S.open[dk]||[], mh=o.reduce((s,x)=>s+(x.e-x.s),0);
+    manqueMin+=mh;manqueN+=o.length;
+    return{dk,n:o.length,h:mh/60};
+  });
+  const manqueH=manqueMin/60, eqManque=Math.ceil(manqueH/35);
+  S.genReport={totalH:totalMin/60,manqueH,manqueN,eqManque,parJour,ts:Date.now()};
   S.brouillon=true;autoSave();renderPlanning();
-  alert("⚡ Semaine générée (brouillon)\n\n• "+totalOpen+" créneaux créés (prévisions + créneaux fixes)\n• "+done+" attribués automatiquement\n"+(left?("• "+left+" restent 🟨 à pourvoir : personne de dispo, qualifié et dans les règles → à placer à la main"):"• tous les créneaux sont pourvus ✅")+"\n\n👉 Vérifie le planning, ajuste si besoin, puis ✅ Valider (ou ↺ Annuler) en haut.");
+  const h1=n=>{const h=Math.floor(n),m=Math.round((n-h)*60);return h+' h'+(m?' '+String(m).padStart(2,'0'):'');};
+  let msg="⚡ Semaine générée (brouillon)\n\n• Trames chargées puis équipiers affectés automatiquement\n• Heures totales du planning : "+h1(totalMin/60)+"\n";
+  msg+=manqueN?("• ⚠️ Heures manquantes : "+h1(manqueH)+"  ("+manqueN+" créneaux à pourvoir)\n• 👥 Équipiers manquants (estimation) : ~"+eqManque+"  (heures manquantes ÷ 35 h)\n"):"• ✅ Tous les créneaux sont pourvus\n";
+  msg+="\n👉 Vérifie le planning, ajuste si besoin, puis ✅ Valider (ou ↺ Annuler).";
+  alert(msg);
 }
-function validerGen(){S.brouillon=false;_genBackup=null;autoSave();renderPlanning();alert("✅ Planning validé.");}
+function validerGen(){S.brouillon=false;S.genReport=null;_genBackup=null;autoSave();renderPlanning();alert("✅ Planning validé.");}
 function annulerGen(){
-  if(_genBackup){S.plan=_genBackup.plan;S.open=_genBackup.open;_genBackup=null;S.brouillon=false;autoSave();renderPlanning();alert("↺ Génération annulée — le planning d'avant a été rétabli.");}
-  else{S.brouillon=false;autoSave();renderPlanning();alert("La génération ne peut plus être annulée automatiquement (page rechargée depuis).\nTu peux régénérer ou ajuster à la main.");}
+  if(_genBackup){S.plan=_genBackup.plan;S.open=_genBackup.open;_genBackup=null;S.brouillon=false;S.genReport=null;autoSave();renderPlanning();alert("↺ Génération annulée — le planning d'avant a été rétabli.");}
+  else{S.brouillon=false;S.genReport=null;autoSave();renderPlanning();alert("La génération ne peut plus être annulée automatiquement (page rechargée depuis).\nTu peux régénérer ou ajuster à la main.");}
 }
 
 // --- Éditeur de créneaux fixes (onglet Paramètres) ---
@@ -2063,14 +2087,21 @@ function renderPlanning(){
       <button class="btn-sec" onclick="openDispoTable()" style="font-size:12px">🗓️ Dispos</button>
       <button class="btn-sec" onclick="pickTrameAndApply()" style="font-size:12px;border-color:var(--gold);color:var(--orange)">📥 Trame</button>
       ${weekOpenCount()?`<button class="btn-pri" onclick="autoFillOpen()" style="background:linear-gradient(135deg,var(--gold),var(--amber))">⚡ Pourvoir auto (${weekOpenCount()})</button>`:''}
-      <button class="btn-pri" onclick="showTab('agent')" style="background:linear-gradient(135deg,var(--gold),var(--amber));color:#111">🤖 Agent</button>
-      <button class="btn-pri" onclick="genSemaine()" title="Prévisions → créneaux → pourvoir auto">⚡ Générer</button>
+      <button class="btn-sec" onclick="showTab('agent')" title="Couverts, météo et niveaux (réglages du générateur)">📊 Prévisions</button>
+      <button class="btn-pri" onclick="genSemaine()" title="Charge les trames → affecte les équipiers → heures et équipiers manquants" style="background:linear-gradient(135deg,var(--gold),var(--amber));color:#111">⚡ Générer</button>
     </div>
-    ${S.brouillon?`<div class="card" style="padding:10px 12px;margin-bottom:8px;border-left:4px solid var(--gold);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <span style="font-size:13px;font-weight:800;color:var(--orange)">📝 Brouillon généré</span>
-      <span style="flex:1;min-width:140px;font-size:11px;color:var(--text-2)">Vérifie le planning, ajuste à la main si besoin, puis valide.</span>
-      <button class="btn-pri" onclick="validerGen()" style="background:var(--green-deep)">✅ Valider</button>
-      <button class="btn-sec" onclick="annulerGen()" style="color:var(--red)">↺ Annuler</button>
+    ${S.brouillon?`<div class="card" style="padding:10px 12px;margin-bottom:8px;border-left:4px solid var(--gold)">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="font-size:13px;font-weight:800;color:var(--orange)">📝 Brouillon généré</span>
+        <span style="flex:1;min-width:120px;font-size:11px;color:var(--text-2)">Vérifie, ajuste à la main si besoin, puis valide.</span>
+        <button class="btn-pri" onclick="validerGen()" style="background:var(--green-deep)">✅ Valider</button>
+        <button class="btn-sec" onclick="annulerGen()" style="color:var(--red)">↺ Annuler</button>
+      </div>
+      ${S.genReport?(()=>{const g=S.genReport,h1=n=>{const h=Math.floor(n),m=Math.round((n-h)*60);return h+' h'+(m?' '+String(m).padStart(2,'0'):'');};return `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--surface-3);font-size:12px">
+        ${g.manqueN?`<div style="color:var(--red);font-weight:700">⚠️ Manque sur la semaine : ${h1(g.manqueH)} à pourvoir · ${g.manqueN} créneau(x) · ~${g.eqManque} équipier(s) à recruter (÷ 35 h)</div>
+        <div style="color:var(--text-2);margin-top:3px">${g.parJour.filter(j=>j.n).map(j=>fDay(new Date(j.dk+'T12:00'))+' : '+h1(j.h)+' ('+j.n+')').join(' · ')}</div>`
+        :`<div style="color:var(--green)">✅ Tous les créneaux sont pourvus — aucun équipier manquant.</div>`}
+      </div>`;})():''}
     </div>`:''}
     <div class="pills" style="margin-bottom:8px">${pills}</div>
     ${weekRecap()}
