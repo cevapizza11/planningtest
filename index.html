@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 18:15</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 18:30</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -2158,11 +2158,42 @@ function renderPlanning(){
     </div>
     ${pvCarteJour(SEL)}
     <div class="hint" style="margin-bottom:8px">💡 <b>Créer</b>: ＋ ou clic piste &nbsp;·&nbsp; <b>Déplacer</b>: glisser centre &nbsp;· <b>Changer d'équipier</b>: glisser sur sa ligne, sur « 🟨 À pourvoir », ou « Donner à… » dans la semaine de l'équipier &nbsp;·&nbsp; <b>Redimensionner</b>: tirer les bords &nbsp;·&nbsp; <b>Poste</b>: cliquer le badge &nbsp;·&nbsp; <b>Supprimer</b>: × &nbsp;·&nbsp; <b>Semaine d'un équipier</b>: clic sur son nom</div>
-    ${buildTimeline(SEL)}`;
+    ${pvCourbeChart(SEL)}${buildTimeline(SEL)}`;
   if(ZOOM==='fit'&&!renderPlanning._fix){const m=document.getElementById('tl-main');if(m&&m.scrollWidth>m.clientWidth+2&&PX>0.8){renderPlanning._fix=true;renderPlanning();renderPlanning._fix=false;return;}}
   if(savedScroll>0)requestAnimationFrame(()=>{const m=document.getElementById('tl-main'),tp=document.getElementById('tl-top');if(m)m.scrollLeft=savedScroll;if(tp)tp.scrollLeft=savedScroll;});
 }
 
+// Graphe en courbe : besoin prévu (courbe des prévisions) vs nombre d'équipiers planifiés, calé sur les heures
+function pvCourbeChart(dk){
+  const p=(PV.cache||{})[dk], hasC=!!(p&&Array.isArray(p.creneaux)&&p.creneaux.length);
+  let mn=1e9,mx=-1e9;
+  S.emps.forEach(e=>shifts(dk,e.id).forEach(s=>{if(!s.fixe){mn=Math.min(mn,s.s);mx=Math.max(mx,s.e);}}));
+  const cs=hasC?curveStep(p.creneaux):30;
+  if(hasC)p.creneaux.forEach(c=>{const m=pvMin(c.heure);if(m!=null){mn=Math.min(mn,m);mx=Math.max(mx,m+cs);}});
+  if(mn>mx)return '';
+  mn=Math.floor(mn/60)*60;mx=Math.ceil(mx/60)*60;const span=Math.max(60,mx-mn);
+  const step=15,W=1000,H=120,padT=18,padB=22,padL=16,padR=6;
+  const bes=c=>{if(!c||!c.staff)return 0;if(+c.staff.total)return +c.staff.total;return ['marmites','friteuses','remplissage','salle','bar'].reduce((s,k)=>s+(+c.staff[k]||0),0);};
+  const times=[];for(let t=mn;t<=mx;t+=step)times.push(t);
+  const plan=times.map(t=>S.emps.filter(e=>shifts(dk,e.id).some(s=>!s.fixe&&s.s<=t&&s.e>t)).length);
+  const besoin=times.map(t=>{if(!hasC)return 0;let v=0;for(const c of p.creneaux){const m=pvMin(c.heure);if(m!=null&&t>=m&&t<m+cs){v=bes(c);break;}}return v;});
+  const maxV=Math.max(1,...plan,...besoin);
+  const X=t=>padL+((t-mn)/span)*(W-padL-padR), Y=v=>padT+(1-v/maxV)*(H-padT-padB);
+  const ptsStr=arr=>times.map((t,i)=>X(t).toFixed(1)+','+Y(arr[i]).toFixed(1)).join(' ');
+  const area='M'+X(mn).toFixed(1)+','+Y(0).toFixed(1)+' L'+times.map((t,i)=>X(t).toFixed(1)+','+Y(besoin[i]).toFixed(1)).join(' L')+' L'+X(mx).toFixed(1)+','+Y(0).toFixed(1)+' Z';
+  let grid='';for(let h=Math.ceil(mn/60)*60;h<=mx;h+=60){const x=X(h);grid+='<line x1="'+x.toFixed(1)+'" y1="'+padT+'" x2="'+x.toFixed(1)+'" y2="'+(H-padB)+'" stroke="#2a3340" stroke-width="1"/><text x="'+x.toFixed(1)+'" y="'+(H-7)+'" font-size="10" fill="#8b97a7" text-anchor="middle">'+(h<1440?h/60+'h':'0h')+'</text>';}
+  let yl='';for(let v=0;v<=maxV;v++){const y=Y(v);yl+='<line x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'" stroke="#222a34" stroke-width="'+(v===0?1:0.5)+'"/><text x="2" y="'+(y+3).toFixed(1)+'" font-size="9" fill="#8b97a7">'+v+'</text>';}
+  return '<div class="card" style="padding:8px 10px;margin-bottom:8px">'
+    +'<div style="display:flex;gap:14px;align-items:center;font-size:11px;margin-bottom:4px;flex-wrap:wrap">'
+    +'<b style="color:var(--text-2)">📈 Besoin prévu vs planifié</b>'
+    +'<span style="color:#8B5CF6;font-weight:700">■ Besoin prévu</span><span style="color:#0EA5E9;font-weight:700">■ Planifié</span>'
+    +(hasC?'':'<span style="color:var(--muted)">pas de courbe de prévision pour ce jour</span>')+'</div>'
+    +'<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block">'
+    +yl+grid
+    +(hasC?'<path d="'+area+'" fill="#8B5CF6" opacity="0.13"/><polyline points="'+ptsStr(besoin)+'" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round"/>':'')
+    +'<polyline points="'+ptsStr(plan)+'" fill="none" stroke="#0EA5E9" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="'+(hasC?'0':'0')+'"/>'
+    +'</svg></div>';
+}
 // ═══════════════════════════════════
 // TIMELINE
 // ═══════════════════════════════════
