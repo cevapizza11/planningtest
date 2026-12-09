@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 19:00</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 21:45</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1367,11 +1367,13 @@ function renderAgent(){
     ${J.some(j=>j.ko)?`<div style="font-size:12px;color:var(--red);margin-top:4px">⛔ ${J.filter(j=>j.ko).length} jour(s) restent sous ${a.prodMin} €/h même au plus bas niveau possible : allège la trame Mini ou revois les couverts.</div>`:''}
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center">
       <button class="btn-pri" id="ag-go" onclick="genSemaine()" style="background:linear-gradient(135deg,var(--gold),var(--amber));color:#111">⚡ Générer le planning</button>
-      <button class="btn-sec" onclick="S.genAdapt=!S.genAdapt;autoSave();renderAgent()" title="Ajuster les créneaux de la trame au nombre et aux horaires de la courbe des prévisions, au ¼ h (min 1 créneau par poste clé)" style="${S.genAdapt?'border-color:var(--green);color:var(--green)':''}">${S.genAdapt?'✅':'⬜'} Adapter à la courbe (¼ h)</button>
+      <button class="btn-sec" onclick="S.genAdapt=!S.genAdapt;autoSave();renderAgent()" title="Ajoute le renfort de la courbe des prévisions par-dessus le créneau minimum de chaque poste" style="${S.genAdapt?'border-color:var(--green);color:var(--green)':''}">${S.genAdapt?'✅':'⬜'} Renfort courbe</button>
+      <label style="font-size:11px;color:var(--text-2)">Midi&nbsp;<input class="fc-inp" type="number" min="1" step="0.5" value="${+S.par.genMidiH||2}" style="width:48px" onchange="S.par.genMidiH=Math.max(0.5,+this.value||2);autoSave();renderAgent()"> h</label>
+      <label style="font-size:11px;color:var(--text-2)">Soir&nbsp;<input class="fc-inp" type="number" min="1" step="0.5" value="${+S.par.genSoirH||4}" style="width:48px" onchange="S.par.genSoirH=Math.max(0.5,+this.value||4);autoSave();renderAgent()"> h</label>
       <button class="btn-sec" onclick="showTab('planning')">📅 Voir le planning</button>
       <button class="btn-sec" onclick="window.open('https://cevapizza11.github.io/prevision/','_blank')">🔮 Ouvrir les Prévisions ↗</button>
     </div>
-    <div style="font-size:11px;color:var(--muted);margin-top:6px">⚡ Générer : charge les trames des niveaux (midi / soir) de chaque jour, affecte les équipiers disponibles, et affiche les heures et équipiers manquants. Les créneaux que personne ne peut tenir restent en 🟨 « À pourvoir ». Résultat en brouillon : à valider ou annuler dans l'onglet Planning.<br><b>Adapter à la courbe (¼ h)</b> ${S.genAdapt?'<span style="color:var(--green)">activé</span>':'désactivé'} : quand c'est activé, les créneaux de la trame sont ajustés en horaires et en nombre pour coller à la courbe des prévisions au quart d'heure, en gardant au minimum 1 créneau par poste clé (Moule, Frite, Bar, Salle). Il faut que les prévisions du jour soient chargées ; sinon ce jour garde la trame brute.</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">⚡ Générer : pour chaque poste clé (Moule, Frite, Bar, Salle), pose un créneau minimum sur le coup de feu — <b>${+S.par.genMidiH||2} h au midi</b> et <b>${+S.par.genSoirH||4} h au soir</b> (réglables ci-dessus) — puis affecte les équipiers et affiche les heures/équipiers manquants. Les postes Plonge/Sauce gardent la trame. Ce qui n'est pas pourvu reste en 🟨 « À pourvoir ». Résultat en brouillon (à valider/annuler dans Planning).<br><b>Renfort courbe</b> ${S.genAdapt?'<span style="color:var(--green)">activé</span>':'désactivé'} : quand c'est activé, la courbe des prévisions ajoute des équipiers par-dessus le minimum, aux heures de forte affluence (prévisions du jour nécessaires).</div>
   </div>
   ${agEffectifsHtml()}
   ${agCompteurHtml()}
@@ -1764,51 +1766,37 @@ function autoFillOpenSilent(dk){
 }
 
 // Adapte les trames à la courbe des prévisions au pas réel (¼ h) : horaires + nombre, avec min 1 créneau par poste clé
-const GEN_POSTES_CLES=['moule','frite','bar','salle']; // toujours au moins 1 de chacun en service
-function genSlotsAdaptees(dk,J){
-  if(J.ferme)return[];
+const GEN_POSTES_CLES=['moule','frite','bar','salle'];
+// Fenêtre "coup de feu" : place un créneau de durée `dur` là où la courbe demande le plus de monde (sinon centré sur le service)
+function rushWindow(dem,ws,we,dur,step){
+  if(we-ws<=dur)return {s:ws,e:we};
+  let best=null,bestV=-1;
+  for(let st=ws;st<=we-dur;st+=step){let v=0;for(const d of dem){if(d.m>=st&&d.m<st+dur)v+=d.n;}if(v>bestV){bestV=v;best=st;}}
+  if(bestV<=0)best=ws+Math.round((we-ws-dur)/2/15)*15;
+  return {s:best,e:best+dur};
+}
+// Créneaux du jour : par poste clé un créneau court (midi/soir, durées réglables) sur le coup de feu + renfort de la courbe ; les autres postes gardent la trame
+function genSlots(dk,J,useAdapt){
+  if(J.ferme)return [];
   const trameSlots=agSlotsJour(dk,J);
-  const p=(PV.cache||{})[dk];
-  if(!(p&&Array.isArray(p.creneaux)&&p.creneaux.length)) return trameSlots.map(s=>({id:uid(),poste:s.poste,s:s.s,e:s.e})); // pas de courbe → trame brute
-  const a=AG(),coupure=+a.coupure||1020,step=curveStep(p.creneaux),out=[];
-  const curveById={};PV_POSTES.forEach(def=>{const po=pvPoste(def.cle);if(po)curveById[po.id]=def.cle;});
-  const estCle=pid=>GEN_POSTES_CLES.includes(String(pid).trim().toLowerCase());
-  const curvePts=(cle,ws,we)=>p.creneaux.map(c=>({m:pvMin(c.heure),n:(c.staff&&c.staff[cle])||0})).filter(x=>x.m!=null&&x.m>=ws&&x.m<we);
-  ['midi','soir'].forEach(serv=>{
-    const ss=trameSlots.filter(s=> serv==='midi'? s.s<coupure : s.s>=coupure);
-    if(!ss.length)return; // service fermé ce jour
-    const ws=Math.min(...ss.map(x=>x.s)), we=Math.max(...ss.map(x=>x.e));
-    // fenêtre réelle de service (là où la courbe demande du monde) → le minimum 1 couvre tout le service
-    const dem=p.creneaux.map(c=>{const m=pvMin(c.heure);let t=0;if(c.staff)['marmites','friteuses','salle','bar'].forEach(k=>t+=(+c.staff[k]||0));return {m,t};}).filter(x=>x.m!=null&&x.m>=ws&&x.m<we&&x.t>0);
-    let bws=ws,bwe=we;
-    if(dem.length){bws=Math.min(...dem.map(x=>x.m));bwe=Math.min(we,Math.max(...dem.map(x=>x.m))+step);}
-    if(bwe-bws<120)bwe=Math.min(we,bws+120);
-    const postesServ=new Set(ss.map(s=>s.poste));
-    getPostes().forEach(po=>{if(estCle(po.id))postesServ.add(po.id);}); // toujours les 4 postes clés
-    postesServ.forEach(pid=>{
-      const cle=curveById[pid], cl=estCle(pid);
-      if(cl){
-        out.push({id:uid(),poste:pid,s:bws,e:bwe}); // 1 en permanence pendant le service
-        if(cle) layerToShifts(curvePts(cle,ws,we).map(x=>({m:x.m,n:Math.max(0,x.n-1)})).filter(x=>x.n>0),step).forEach(b=>out.push({id:uid(),poste:pid,s:b.s,e:b.e})); // la courbe ajoute par-dessus
-      } else if(cle){
-        layerToShifts(curvePts(cle,ws,we).filter(x=>x.n>0),step).forEach(b=>out.push({id:uid(),poste:pid,s:b.s,e:b.e}));
-      } else {
-        ss.filter(s=>s.poste===pid).forEach(s=>out.push({id:uid(),poste:pid,s:s.s,e:s.e})); // poste trame non piloté (Plonge, Sauce…) : garder la trame
-      }
+  const p=(PV.cache||{})[dk], hasC=!!useAdapt&&!!(p&&Array.isArray(p.creneaux)&&p.creneaux.length);
+  const a=AG(),coupure=+a.coupure||1020,step=hasC?curveStep(p.creneaux):30,out=[];
+  const DUR={midi:Math.round((+S.par.genMidiH||2)*60),soir:Math.round((+S.par.genSoirH||4)*60)};
+  const curveById={};if(hasC)PV_POSTES.forEach(def=>{const po=pvPoste(def.cle);if(po)curveById[po.id]=def.cle;});
+  const win=serv=>{const ss=trameSlots.filter(s=>serv==='midi'?s.s<coupure:s.s>=coupure);return ss.length?{s:Math.min(...ss.map(x=>x.s)),e:Math.max(...ss.map(x=>x.e))}:null;};
+  getPostes().forEach(po=>{const pid=po.id;if(!GEN_POSTES_CLES.includes(String(pid).trim().toLowerCase()))return;
+    ['midi','soir'].forEach(serv=>{
+      const w=win(serv);if(!w)return; // service fermé ce jour
+      const dur=Math.min(DUR[serv],w.e-w.s);
+      const cle=curveById[pid];
+      const dem=(hasC&&cle)?p.creneaux.map(c=>({m:pvMin(c.heure),n:(c.staff&&c.staff[cle])||0})).filter(x=>x.m!=null&&x.m>=w.s&&x.m<w.e):[];
+      const bw=rushWindow(dem,w.s,w.e,dur,15);
+      out.push({id:uid(),poste:pid,s:bw.s,e:bw.e}); // le créneau minimum (1) sur le coup de feu
+      if(hasC&&cle){const peak=dem.reduce((mx,x)=>Math.max(mx,x.n),0);for(let k=1;k<peak;k++)out.push({id:uid(),poste:pid,s:bw.s,e:bw.e});} // renfort : (pic-1) créneaux de même durée empilés sur le coup de feu
     });
   });
+  trameSlots.forEach(s=>{if(!GEN_POSTES_CLES.includes(String(s.poste).trim().toLowerCase()))out.push({id:uid(),poste:s.poste,s:s.s,e:s.e});}); // postes non clés (Plonge, Sauce…) : trame
   return out;
-}
-// Garantit au moins 1 créneau par poste clé (Moule, Frite, Bar, Salle) sur chaque service ouvert — dans tous les modes
-function ajouteMinCles(sl,trameSlots,coupure){
-  const ids={};getPostes().forEach(po=>{const l=String(po.id).trim().toLowerCase();if(GEN_POSTES_CLES.includes(l))ids[l]=po.id;});
-  ['midi','soir'].forEach(serv=>{
-    const inServ=s=>serv==='midi'?s.s<coupure:s.s>=coupure;
-    const ts=trameSlots.filter(inServ);if(!ts.length)return; // service fermé ce jour
-    const ws=Math.min(...ts.map(x=>x.s)),we=Math.max(...ts.map(x=>x.e));
-    Object.values(ids).forEach(pid=>{if(!sl.some(s=>s.poste===pid&&!s.fixe&&inServ(s)))sl.push({id:uid(),poste:pid,s:ws,e:we});});
-  });
-  return sl;
 }
 let _genBackup=null;
 // Générateur unique : charge les trames → affecte les équipiers → calcule le manque (heures + équipiers)
@@ -1819,15 +1807,14 @@ function genSemaine(){
   if(!openDays.length){alert("⚡ Générer — rien à générer\n\nAucun couvert prévu sur les jours ouverts de cette semaine.\n\n1️⃣ Vérifie l'ouverture et les couverts dans l'onglet Prévisions (🤖)\n2️⃣ reviens cliquer sur ⚡ Générer.");return;}
   const useAdapt=!!S.genAdapt; if(useAdapt)pvInit();
   const quoi=openDays.map(dk=>fDay(new Date(dk+'T12:00'))).join(', ');
-  if(!confirm("⚡ Générer la semaine du "+fWk(MON)+" ?\n\nJours : "+quoi+"\n\n➡️ "+(useAdapt?"Les trames sont chargées puis ADAPTÉES à la courbe des prévisions au ¼ h (horaires + nombre, min 1 créneau par poste clé)":"Les trames des niveaux (midi / soir) sont chargées telles quelles")+", puis les équipiers sont affectés dessus. Le planning de ces jours est RECRÉÉ.\n\nTu pourras tout annuler juste après avec ↺ Annuler.")) return;
+  if(!confirm("⚡ Générer la semaine du "+fWk(MON)+" ?\n\nJours : "+quoi+"\n\n➡️ Pour chaque poste clé : un créneau minimum ("+(+S.par.genMidiH||2)+" h midi / "+(+S.par.genSoirH||4)+" h soir) sur le coup de feu"+(useAdapt?", + le renfort de la courbe aux heures de pointe":"")+", puis affectation des équipiers. Le planning de ces jours est RECRÉÉ.\n\nTu pourras tout annuler juste après avec ↺ Annuler.")) return;
   _genBackup={plan:JSON.parse(JSON.stringify(S.plan||{})),open:JSON.parse(JSON.stringify(S.open||{}))};
   // 1) Charger les trames (midi + soir selon le niveau du jour) + créneaux fixes
   const slotsByDay={},jours={};
   openDays.forEach(dk=>{
     const J=agJour(dk);jours[dk]=J;
     const k=dowOf(dk);
-    const sl=useAdapt?genSlotsAdaptees(dk,J):agSlotsJour(dk,J).map(s=>({...s,id:uid()}));
-    ajouteMinCles(sl,agSlotsJour(dk,J),(+AG().coupure||1020)); // min 1 par poste clé, tous modes
+    const sl=genSlots(dk,J,useAdapt);
     getFixes().forEach(f=>{if(f.jours!=='all'&&Array.isArray(f.jours)&&!f.jours.includes(k))return;sl.push({id:uid(),poste:f.poste,s:f.s,e:f.e,fixe:true,label:f.label});});
     slotsByDay[dk]=sl;
   });
