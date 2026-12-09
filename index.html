@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 22:00</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 22:25</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1800,12 +1800,16 @@ function genSlots(dk,J,useAdapt){
 }
 let _genBackup=null;
 // Générateur unique : charge les trames → affecte les équipiers → calcule le manque (heures + équipiers)
-function genSemaine(){
+async function genSemaine(){
   if(!S.emps.length){alert("Aucun équipier actif.\n\nAjoute ton équipe (ou crée l'équipe de simulation) avant de générer.");return;}
+  const useAdapt=!!S.genAdapt;
+  // Renfort courbe : on charge d'abord la prévision de la semaine (sinon le renfort retombe en silence sur le minimum)
+  if(useAdapt){pvInit();if(PV.user){try{await pvChargerSemaine(true);}catch(e){}}}
   const dks=days().map(iso);
   const openDays=dks.filter(dk=>{const J=agJour(dk);return J.ouvert&&J.cov>0;});
   if(!openDays.length){alert("⚡ Générer — rien à générer\n\nAucun couvert prévu sur les jours ouverts de cette semaine.\n\n1️⃣ Vérifie l'ouverture et les couverts dans l'onglet Prévisions (🤖)\n2️⃣ reviens cliquer sur ⚡ Générer.");return;}
-  const useAdapt=!!S.genAdapt; if(useAdapt)pvInit();
+  const curveJours=openDays.filter(dk=>{const p=PV.cache[dk];return p&&Array.isArray(p.creneaux)&&p.creneaux.length;}).length;
+  if(useAdapt&&curveJours===0){if(!confirm("⚠️ Renfort courbe activé mais AUCUNE prévision n'est chargée pour cette semaine"+(PV.user?"":" (tu n'es pas connecté à l'appli Prévisions)")+".\n\nDu coup le générateur ne fera que le minimum (1 par poste). Continuer quand même ?"))return;}
   const quoi=openDays.map(dk=>fDay(new Date(dk+'T12:00'))).join(', ');
   if(!confirm("⚡ Générer la semaine du "+fWk(MON)+" ?\n\nJours : "+quoi+"\n\n➡️ Pour chaque poste clé : un créneau minimum ("+(+S.par.genMidiH||2)+" h midi / "+(+S.par.genSoirH||4)+" h soir) sur le coup de feu"+(useAdapt?", + le renfort de la courbe aux heures de pointe":"")+", puis affectation des équipiers. Le planning de ces jours est RECRÉÉ.\n\nTu pourras tout annuler juste après avec ↺ Annuler.")) return;
   _genBackup={plan:JSON.parse(JSON.stringify(S.plan||{})),open:JSON.parse(JSON.stringify(S.open||{}))};
@@ -1840,7 +1844,7 @@ function genSemaine(){
   const d0=openDays[0], d1=openDays[openDays.length-1];
   const actifs=S.emps.filter(e=>{if(e.actif===false)return false;const cs=toISO(e.contractStart),ce=toISO(e.contractEnd);return (!cs||cs<=d1)&&(!ce||ce>=d0);});
   const nbEq=actifs.length, capaH=actifs.reduce((s,e)=>s+(+e.heures||35),0), besoinH=totalMin/60;
-  S.genReport={totalH:besoinH,manqueH,manqueN,eqManque,parJour,adapt:useAdapt,nbEq,capaH,besoinH,manqueEq:Math.max(0,Math.ceil((besoinH-capaH)/35)),ts:Date.now()};
+  S.genReport={totalH:besoinH,manqueH,manqueN,eqManque,parJour,adapt:useAdapt,curveJours,openJours:openDays.length,nbEq,capaH,besoinH,manqueEq:Math.max(0,Math.ceil((besoinH-capaH)/35)),ts:Date.now()};
   S.brouillon=true;autoSave();renderPlanning();
   const h1=n=>{const h=Math.floor(n),m=Math.round((n-h)*60);return h+' h'+(m?' '+String(m).padStart(2,'0'):'');};
   let msg="⚡ Semaine générée (brouillon)\n\n• Trames chargées puis équipiers affectés automatiquement\n• Heures totales du planning : "+h1(totalMin/60)+"\n";
@@ -2144,6 +2148,7 @@ function renderPlanning(){
         <button class="btn-sec" onclick="annulerGen()" style="color:var(--red)">↺ Annuler</button>
       </div>
       ${S.genReport?(()=>{const g=S.genReport,h1=n=>{const h=Math.floor(n),m=Math.round((n-h)*60);return h+' h'+(m?' '+String(m).padStart(2,'0'):'');};return `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--surface-3);font-size:12px">
+        <div style="margin-bottom:4px"><b>Mode</b> : ${g.adapt?`renfort courbe sur <b>${g.curveJours}/${g.openJours}</b> jour(s)${g.curveJours<g.openJours?' <span style="color:var(--orange)">— les autres en minimum seul (prévision non chargée)</span>':''}`:'minimum seul (renfort courbe désactivé)'}</div>
         <div style="margin-bottom:4px"><b>Capacité équipe</b> : ${g.nbEq||0} équipiers dispo · ${h1(g.capaH||0)}/sem &nbsp;—&nbsp; <b>Besoin</b> : ${h1(g.besoinH||0)}${(g.besoinH>g.capaH)?` → <span style="color:var(--red);font-weight:700">équipe trop petite d'environ ${g.manqueEq} équipier(s)</span>`:` → <span style="color:var(--green)">équipe suffisante en volume</span>`}</div>
         ${g.manqueN?`<div style="color:var(--red);font-weight:700">⚠️ Manque sur la semaine : ${h1(g.manqueH)} à pourvoir · ${g.manqueN} créneau(x) · ~${g.eqManque} équipier(s) à recruter (÷ 35 h)</div>
         <div style="color:var(--text-2);margin-top:3px">${g.parJour.filter(j=>j.n).map(j=>fDay(new Date(j.dk+'T12:00'))+' : '+h1(j.h)+' ('+j.n+')').join(' · ')}</div>`
