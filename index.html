@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 22:25</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 22:30</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1367,13 +1367,12 @@ function renderAgent(){
     ${J.some(j=>j.ko)?`<div style="font-size:12px;color:var(--red);margin-top:4px">⛔ ${J.filter(j=>j.ko).length} jour(s) restent sous ${a.prodMin} €/h même au plus bas niveau possible : allège la trame Mini ou revois les couverts.</div>`:''}
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center">
       <button class="btn-pri" id="ag-go" onclick="genSemaine()" style="background:linear-gradient(135deg,var(--gold),var(--amber));color:#111">⚡ Générer le planning</button>
-      <button class="btn-sec" onclick="S.genAdapt=!S.genAdapt;autoSave();renderAgent()" title="Ajoute le renfort de la courbe des prévisions par-dessus le créneau minimum de chaque poste" style="${S.genAdapt?'border-color:var(--green);color:var(--green)':''}">${S.genAdapt?'✅':'⬜'} Renfort courbe</button>
       <label style="font-size:11px;color:var(--text-2)">Midi&nbsp;<input class="fc-inp" type="number" min="1" step="0.5" value="${+S.par.genMidiH||2}" style="width:48px" onchange="S.par.genMidiH=Math.max(0.5,+this.value||2);autoSave();renderAgent()"> h</label>
       <label style="font-size:11px;color:var(--text-2)">Soir&nbsp;<input class="fc-inp" type="number" min="1" step="0.5" value="${+S.par.genSoirH||4}" style="width:48px" onchange="S.par.genSoirH=Math.max(0.5,+this.value||4);autoSave();renderAgent()"> h</label>
       <button class="btn-sec" onclick="showTab('planning')">📅 Voir le planning</button>
       <button class="btn-sec" onclick="window.open('https://cevapizza11.github.io/prevision/','_blank')">🔮 Ouvrir les Prévisions ↗</button>
     </div>
-    <div style="font-size:11px;color:var(--muted);margin-top:6px">⚡ Générer : pour chaque poste clé (Moule, Frite, Bar, Salle), pose un créneau minimum sur le coup de feu — <b>${+S.par.genMidiH||2} h au midi</b> et <b>${+S.par.genSoirH||4} h au soir</b> (réglables ci-dessus) — puis affecte les équipiers et affiche les heures/équipiers manquants. Les postes Plonge/Sauce gardent la trame. Ce qui n'est pas pourvu reste en 🟨 « À pourvoir ». Résultat en brouillon (à valider/annuler dans Planning).<br><b>Renfort courbe</b> ${S.genAdapt?'<span style="color:var(--green)">activé</span>':'désactivé'} : quand c'est activé, la courbe des prévisions ajoute des équipiers par-dessus le minimum, aux heures de forte affluence (prévisions du jour nécessaires).</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:6px">⚡ Générer : pour chaque poste clé (Moule, Frite, Bar, Salle), pose un créneau minimum sur le coup de feu — <b>${+S.par.genMidiH||2} h au midi</b> et <b>${+S.par.genSoirH||4} h au soir</b> (réglables ci-dessus) — puis affecte les équipiers et affiche les heures/équipiers manquants. Au rush, l'effectif de chaque poste suit <b>automatiquement</b> la courbe des prévisions : au minimum 1 par poste (4 au rush), et plus si la courbe en demande plus. Les postes Plonge/Sauce gardent la trame. Ce qui n'est pas pourvu reste en 🟨 « À pourvoir ». Résultat en brouillon (à valider/annuler dans Planning). <i>La prévision de la semaine est chargée automatiquement avant de générer.</i></div>
   </div>
   ${agEffectifsHtml()}
   ${agCompteurHtml()}
@@ -1802,16 +1801,16 @@ let _genBackup=null;
 // Générateur unique : charge les trames → affecte les équipiers → calcule le manque (heures + équipiers)
 async function genSemaine(){
   if(!S.emps.length){alert("Aucun équipier actif.\n\nAjoute ton équipe (ou crée l'équipe de simulation) avant de générer.");return;}
-  const useAdapt=!!S.genAdapt;
-  // Renfort courbe : on charge d'abord la prévision de la semaine (sinon le renfort retombe en silence sur le minimum)
-  if(useAdapt){pvInit();if(PV.user){try{await pvChargerSemaine(true);}catch(e){}}}
+  const useAdapt=true; // renfort courbe toujours automatique : max(1 par poste, ce que demande la courbe)
+  // on charge d'abord la prévision de la semaine (sinon le renfort retombe en silence sur le minimum)
+  pvInit();if(PV.user){try{await pvChargerSemaine(true);}catch(e){}}
   const dks=days().map(iso);
   const openDays=dks.filter(dk=>{const J=agJour(dk);return J.ouvert&&J.cov>0;});
   if(!openDays.length){alert("⚡ Générer — rien à générer\n\nAucun couvert prévu sur les jours ouverts de cette semaine.\n\n1️⃣ Vérifie l'ouverture et les couverts dans l'onglet Prévisions (🤖)\n2️⃣ reviens cliquer sur ⚡ Générer.");return;}
   const curveJours=openDays.filter(dk=>{const p=PV.cache[dk];return p&&Array.isArray(p.creneaux)&&p.creneaux.length;}).length;
-  if(useAdapt&&curveJours===0){if(!confirm("⚠️ Renfort courbe activé mais AUCUNE prévision n'est chargée pour cette semaine"+(PV.user?"":" (tu n'es pas connecté à l'appli Prévisions)")+".\n\nDu coup le générateur ne fera que le minimum (1 par poste). Continuer quand même ?"))return;}
+  if(curveJours===0){if(!confirm("⚠️ AUCUNE prévision n'est chargée pour cette semaine"+(PV.user?"":" (tu n'es pas connecté à l'appli Prévisions)")+".\n\nDu coup le générateur ne fera que le minimum (1 par poste, 4 au rush), sans renfort. Continuer quand même ?"))return;}
   const quoi=openDays.map(dk=>fDay(new Date(dk+'T12:00'))).join(', ');
-  if(!confirm("⚡ Générer la semaine du "+fWk(MON)+" ?\n\nJours : "+quoi+"\n\n➡️ Pour chaque poste clé : un créneau minimum ("+(+S.par.genMidiH||2)+" h midi / "+(+S.par.genSoirH||4)+" h soir) sur le coup de feu"+(useAdapt?", + le renfort de la courbe aux heures de pointe":"")+", puis affectation des équipiers. Le planning de ces jours est RECRÉÉ.\n\nTu pourras tout annuler juste après avec ↺ Annuler.")) return;
+  if(!confirm("⚡ Générer la semaine du "+fWk(MON)+" ?\n\nJours : "+quoi+"\n\n➡️ Pour chaque poste clé : un créneau minimum ("+(+S.par.genMidiH||2)+" h midi / "+(+S.par.genSoirH||4)+" h soir) sur le coup de feu, et DAVANTAGE si la courbe en demande plus, puis affectation des équipiers. Le planning de ces jours est RECRÉÉ.\n\nTu pourras tout annuler juste après avec ↺ Annuler.")) return;
   _genBackup={plan:JSON.parse(JSON.stringify(S.plan||{})),open:JSON.parse(JSON.stringify(S.open||{}))};
   // 1) Charger les trames (midi + soir selon le niveau du jour) + créneaux fixes
   const slotsByDay={},jours={};
