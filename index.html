@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 15:45</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 18:15</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1764,28 +1764,39 @@ function autoFillOpenSilent(dk){
 }
 
 // Adapte les trames à la courbe des prévisions au pas réel (¼ h) : horaires + nombre, avec min 1 créneau par poste clé
-const GEN_POSTES_CLES=['moule','moules','frite','frites','bar','salle'];
+const GEN_POSTES_CLES=['moule','frite','bar','salle']; // toujours au moins 1 de chacun en service
 function genSlotsAdaptees(dk,J){
   if(J.ferme)return[];
   const trameSlots=agSlotsJour(dk,J);
   const p=(PV.cache||{})[dk];
   if(!(p&&Array.isArray(p.creneaux)&&p.creneaux.length)) return trameSlots.map(s=>({id:uid(),poste:s.poste,s:s.s,e:s.e})); // pas de courbe → trame brute
-  const a=AG(),coupure=+a.coupure||1020,step=curveStep(p.creneaux),out=[],curvePostes=new Set();
-  PV_POSTES.forEach(def=>{
-    const poste=pvPoste(def.cle);if(!poste)return;
-    curvePostes.add(poste.id);
-    const estCle=GEN_POSTES_CLES.includes(String(poste.id).trim().toLowerCase());
-    const pts=p.creneaux.map(c=>({m:pvMin(c.heure),n:(c.staff&&c.staff[def.cle])||0})).filter(x=>x.m!=null);
-    ['midi','soir'].forEach(serv=>{
-      const tr=trameSlots.filter(s=>s.poste===poste.id&&(serv==='midi'?s.s<coupure:s.s>=coupure));
-      const win=tr.length?{s:Math.min(...tr.map(x=>x.s)),e:Math.max(...tr.map(x=>x.e))}:(serv==='midi'?{s:TL_S,e:coupure}:{s:coupure,e:TL_E});
-      const ptsServ=pts.filter(x=>x.m>=win.s&&x.m<win.e&&x.n>0);
-      let cr=layerToShifts(ptsServ,step).map(b=>({poste:poste.id,s:b.s,e:b.e}));
-      if(!cr.length&&tr.length&&estCle) cr=[{poste:poste.id,s:win.s,e:win.e}]; // min 1 créneau par poste clé là où la trame l'a
-      cr.forEach(c=>out.push({id:uid(),...c}));
+  const a=AG(),coupure=+a.coupure||1020,step=curveStep(p.creneaux),out=[];
+  const curveById={};PV_POSTES.forEach(def=>{const po=pvPoste(def.cle);if(po)curveById[po.id]=def.cle;});
+  const estCle=pid=>GEN_POSTES_CLES.includes(String(pid).trim().toLowerCase());
+  const curvePts=(cle,ws,we)=>p.creneaux.map(c=>({m:pvMin(c.heure),n:(c.staff&&c.staff[cle])||0})).filter(x=>x.m!=null&&x.m>=ws&&x.m<we);
+  ['midi','soir'].forEach(serv=>{
+    const ss=trameSlots.filter(s=> serv==='midi'? s.s<coupure : s.s>=coupure);
+    if(!ss.length)return; // service fermé ce jour
+    const ws=Math.min(...ss.map(x=>x.s)), we=Math.max(...ss.map(x=>x.e));
+    // fenêtre réelle de service (là où la courbe demande du monde) → le minimum 1 couvre tout le service
+    const dem=p.creneaux.map(c=>{const m=pvMin(c.heure);let t=0;if(c.staff)['marmites','friteuses','salle','bar'].forEach(k=>t+=(+c.staff[k]||0));return {m,t};}).filter(x=>x.m!=null&&x.m>=ws&&x.m<we&&x.t>0);
+    let bws=ws,bwe=we;
+    if(dem.length){bws=Math.min(...dem.map(x=>x.m));bwe=Math.min(we,Math.max(...dem.map(x=>x.m))+step);}
+    if(bwe-bws<120)bwe=Math.min(we,bws+120);
+    const postesServ=new Set(ss.map(s=>s.poste));
+    getPostes().forEach(po=>{if(estCle(po.id))postesServ.add(po.id);}); // toujours les 4 postes clés
+    postesServ.forEach(pid=>{
+      const cle=curveById[pid], cl=estCle(pid);
+      if(cl){
+        out.push({id:uid(),poste:pid,s:bws,e:bwe}); // 1 en permanence pendant le service
+        if(cle) layerToShifts(curvePts(cle,ws,we).map(x=>({m:x.m,n:Math.max(0,x.n-1)})).filter(x=>x.n>0),step).forEach(b=>out.push({id:uid(),poste:pid,s:b.s,e:b.e})); // la courbe ajoute par-dessus
+      } else if(cle){
+        layerToShifts(curvePts(cle,ws,we).filter(x=>x.n>0),step).forEach(b=>out.push({id:uid(),poste:pid,s:b.s,e:b.e}));
+      } else {
+        ss.filter(s=>s.poste===pid).forEach(s=>out.push({id:uid(),poste:pid,s:s.s,e:s.e})); // poste trame non piloté (Plonge, Sauce…) : garder la trame
+      }
     });
   });
-  trameSlots.forEach(s=>{if(!curvePostes.has(s.poste))out.push({id:uid(),poste:s.poste,s:s.s,e:s.e});}); // postes hors prévisions : trame
   return out;
 }
 let _genBackup=null;

@@ -1,5 +1,5 @@
 // 🧪 TEST – Planning · Service Worker
-const CACHE = 'planningtest-v20';
+const CACHE = 'planningtest-v21';
 const CORE = ['./', './index.html', './manifest.json'];
 
 self.addEventListener('install', e => {
