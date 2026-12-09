@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 18:30</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 18:40</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1799,6 +1799,17 @@ function genSlotsAdaptees(dk,J){
   });
   return out;
 }
+// Garantit au moins 1 créneau par poste clé (Moule, Frite, Bar, Salle) sur chaque service ouvert — dans tous les modes
+function ajouteMinCles(sl,trameSlots,coupure){
+  const ids={};getPostes().forEach(po=>{const l=String(po.id).trim().toLowerCase();if(GEN_POSTES_CLES.includes(l))ids[l]=po.id;});
+  ['midi','soir'].forEach(serv=>{
+    const inServ=s=>serv==='midi'?s.s<coupure:s.s>=coupure;
+    const ts=trameSlots.filter(inServ);if(!ts.length)return; // service fermé ce jour
+    const ws=Math.min(...ts.map(x=>x.s)),we=Math.max(...ts.map(x=>x.e));
+    Object.values(ids).forEach(pid=>{if(!sl.some(s=>s.poste===pid&&!s.fixe&&inServ(s)))sl.push({id:uid(),poste:pid,s:ws,e:we});});
+  });
+  return sl;
+}
 let _genBackup=null;
 // Générateur unique : charge les trames → affecte les équipiers → calcule le manque (heures + équipiers)
 function genSemaine(){
@@ -1816,6 +1827,7 @@ function genSemaine(){
     const J=agJour(dk);jours[dk]=J;
     const k=dowOf(dk);
     const sl=useAdapt?genSlotsAdaptees(dk,J):agSlotsJour(dk,J).map(s=>({...s,id:uid()}));
+    ajouteMinCles(sl,agSlotsJour(dk,J),(+AG().coupure||1020)); // min 1 par poste clé, tous modes
     getFixes().forEach(f=>{if(f.jours!=='all'&&Array.isArray(f.jours)&&!f.jours.includes(k))return;sl.push({id:uid(),poste:f.poste,s:f.s,e:f.e,fixe:true,label:f.label});});
     slotsByDay[dk]=sl;
   });
