@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 09:20</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 15:45</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1222,12 +1222,13 @@ function agSimEquipePeriodes(){
   const cdiMix=[['Moule','Frite','Salle','Plonge'],['Frite','Moule','Bar','Plonge'],['Salle','Bar','Moule','Plonge'],['Bar','Salle','Frite','Plonge']];
   const mix=[['Moule','Frite','Plonge'],['Frite','Moule','Plonge'],['Salle','Bar','Plonge'],['Bar','Salle'],['Salle','Plonge','Frite'],['Moule','Salle','Plonge']];
   const L=[];let n=0;
-  for(let i=0;i<(+a.nbCdi||0);i++)L.push({id:'sim_'+(++n),prenom:'Employé',nom:String(n),postes:cdiMix[i%4].map(pidOr),heures:35,type:'CDI',debut:null,fin:null});
+  const tousPostes=()=>getPostes().map(p=>p.id); // les salariés sont formés à tous les postes
+  for(let i=0;i<(+a.nbCdi||0);i++)L.push({id:'sim_'+(++n),prenom:'Employé',nom:String(n),postes:tousPostes(),heures:35,type:'CDI',debut:null,fin:null});
   const range=(k,ch)=>{const ms=Object.keys(a.periodes).map(Number).filter(m=>a.periodes[m].jeu!=='ferme'&&(+a.periodes[m][ch]||0)>=k);if(!ms.length)return null;return[Math.min(...ms),Math.max(...ms)];};
   const maxC=Math.max(0,...Object.values(a.periodes).map(p=>+p.cdd||0)),maxE=Math.max(0,...Object.values(a.periodes).map(p=>+p.extra||0));
-  for(let k=1;k<=maxC;k++){const r=range(k,'cdd');if(!r)continue;L.push({id:'sim_'+(++n),prenom:'Employé',nom:String(n),postes:mix[k%mix.length].map(pidOr),heures:35,type:'CDD',debut:`${y}-${p2(r[0])}-01`,fin:iso(new Date(y,r[1],0))});}
+  for(let k=1;k<=maxC;k++){const r=range(k,'cdd');if(!r)continue;L.push({id:'sim_'+(++n),prenom:'Employé',nom:String(n),postes:tousPostes(),heures:35,type:'CDD',debut:`${y}-${p2(r[0])}-01`,fin:iso(new Date(y,r[1],0))});}
   for(let k=1;k<=maxE;k++){const r=range(k,'extra');if(!r)continue;const dh={};DISPO_JOURS.forEach((j,i)=>{dh[j.k]=(a.extraJours||[]).includes(i+1)?[{s:0,e:1440}]:[];});
-    L.push({id:'sim_'+(++n),prenom:'Extra',nom:String(k),postes:['Salle','Plonge','Bar','Frite'].map(pidOr),heures:(a.extraJours||[]).length*(+a.extraH||9),type:'CDD',debut:`${y}-${p2(r[0])}-01`,fin:iso(new Date(y,r[1],0)),dispoH:dh});}
+    L.push({id:'sim_'+(++n),prenom:'Extra',nom:String(k),postes:tousPostes(),heures:(a.extraJours||[]).length*(+a.extraH||9),type:'CDD',debut:`${y}-${p2(r[0])}-01`,fin:iso(new Date(y,r[1],0)),dispoH:dh});}
   S.simEmps=L;rebuildEmps();autoSave();renderAgent();
 }
 // Génère un prévisionnel de simulation sur toute l'année (copie de test) depuis les couverts du tableau × ticket moyen
@@ -1247,7 +1248,7 @@ function agSimCharger(n){
   const mix=[['Moule','Frite','Plonge'],['Frite','Moule','Plonge'],['Salle','Bar','Plonge'],['Bar','Salle'],['Salle','Plonge','Frite'],['Moule','Salle','Plonge']];
   // 1 à 4 : CDI annualisés · 5 : CDD de mai à septembre (l'extra de mai) · 6 et plus : CDD de juin à septembre
   const y=MON.getFullYear();
-  S.simEmps=Array.from({length:n},(_,i)=>({id:'sim_'+(i+1),prenom:'Employé',nom:String(i+1),postes:mix[i%mix.length].map(pidOr),heures:35,
+  S.simEmps=Array.from({length:n},(_,i)=>({id:'sim_'+(i+1),prenom:'Employé',nom:String(i+1),postes:getPostes().map(p=>p.id),heures:35,
     type:i<4?'CDI':'CDD',debut:i<4?null:(i===4?y+'-05-01':y+'-06-01'),fin:i<4?null:y+'-09-30'}));
   rebuildEmps();autoSave();renderAgent();
 }
@@ -1267,6 +1268,8 @@ function agSimMerge(){
 function agSimSeul(v){S.simSeul=v;rebuildEmps();autoSave();renderAgent();}
 function agEstSim(id){return String(id||'').startsWith('sim_');}
 function agBloqueSim(id){if(agEstSim(id)){alert('Équipier de simulation : il n\'existe que dans la copie de test, sa fiche ne peut pas être modifiée.');return true;}return false;}
+// Modifie un équipier de simulation (copie de test) : la modif est enregistrée dans S.simEmps pour survivre aux reconstructions
+function simUpdate(id,patch){const x=(S.simEmps||[]).find(e=>e.id===id);if(!x)return false;Object.assign(x,patch);rebuildEmps();autoSave();return true;}
 
 // ── Écran de l'agent ──
 function agProdTag(j,serv){
@@ -1344,7 +1347,7 @@ function renderAgent(){
   </div>
   ${test?`<div class="card" style="padding:10px 12px;margin-bottom:10px;border-color:var(--orange)">
     <div style="font-size:12px;color:var(--orange);font-weight:700">🧪 Copie de test</div>
-    <div style="font-size:12px;color:var(--text-2);margin:4px 0 8px">Le planning, les trames et les réglages de cette copie sont séparés de la vraie appli. L'équipe et les absences sont les vraies (lecture seule ici). ${(S.simEmps||[]).length?`<b>${S.simEmps.length} équipiers de simulation</b> construits depuis ton tableau des besoins ci-dessous (${a.nbCdi} CDI annualisés + les CDD/extras selon les mois où tu en as besoin).`:'Crée une équipe de simulation à partir de ton tableau des besoins, et génère un prévisionnel pour faire tourner le planning sur des chiffres réalistes — sans toucher au réel.'}</div>
+    <div style="font-size:12px;color:var(--text-2);margin:4px 0 8px">Le planning, les trames et les réglages de cette copie sont séparés de la vraie appli. L'équipe et les absences sont les vraies (lecture seule ici). ${(S.simEmps||[]).length?`<b>${S.simEmps.length} équipiers de simulation</b> construits depuis ton tableau des besoins ci-dessous (${a.nbCdi} CDI annualisés + les CDD/extras selon les mois où tu en as besoin). Ils sont créés <b>formés à tous les postes</b> (ouverture, fermeture incluses) et leur fiche est <b>modifiable</b> dans l'onglet 🗂 RH (postes, contrat, dispos).`:'Crée une équipe de simulation à partir de ton tableau des besoins, et génère un prévisionnel pour faire tourner le planning sur des chiffres réalistes — sans toucher au réel. Les équipiers fictifs sont formés à tous les postes et modifiables dans l\'onglet RH.'}</div>
     <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn-pri" onclick="agSimEquipePeriodes()">👥 Créer l'équipe de simulation depuis le tableau (CDI + CDD)</button><button class="btn-sec" onclick="agSimPrevisionnel()">📅 Générer le prévisionnel de la saison</button>${(S.simEmps||[]).length?'<button class="btn-sec" style="color:var(--red)" onclick="agSimRetirer()">Retirer la simulation</button>':''}</div>
     ${(S.simEmps||[]).length?`<label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--text-2);margin-top:8px;cursor:pointer"><input type="checkbox" id="ag-simseul" ${S.simSeul!==false?'checked':''} onchange="agSimSeul(this.checked)"> Utiliser seulement l'équipe de simulation (tes vrais équipiers sont cachés dans cette copie, pas supprimés)</label>`:''}
   </div>`:''}
@@ -2778,12 +2781,12 @@ function closeModal(){document.getElementById('modal-root').innerHTML='';}
 function setH(h){document.getElementById('mh').value=h;syncH(h);}
 function syncH(v){[20,25,30,35].forEach(h=>{const b=document.getElementById('hb'+h);if(b)b.classList.toggle('sel',+v===h);});}
 function saveEmp(){
-  if(editEmp&&agBloqueSim(editEmp.id))return;
   const prenom=(document.getElementById('mp').value||'').trim(),nom=(document.getElementById('mn').value||'').trim();
   if(!prenom||!nom){alert('Prénom et Nom requis.');return;}
   if(!mPostes.length){alert('Sélectionnez au moins un poste.');return;}
   const heures=+document.getElementById('mh').value||35;
   const name=nom?`${prenom} ${nom}`:prenom;
+  if(editEmp&&agEstSim(editEmp.id)){simUpdate(editEmp.id,{prenom,nom,postes:[...mPostes],heures});closeModal();showTab(curTab);return;}
   if(editEmp?.id){
     // update existing employee
     const existing=editEmp;
@@ -3376,10 +3379,10 @@ async function generateContractWord(empId){
 }
 
 function saveIdentite(empId){
-  if(agBloqueSim(empId))return;
   const prenom=(document.getElementById('rh-prenom').value||'').trim();
   const nom=(document.getElementById('rh-nom').value||'').trim();
   if(!prenom||!nom){alert('Prénom et Nom requis.');return;}
+  if(agEstSim(empId)){simUpdate(empId,{prenom,nom});closeModal();showTab(curTab);return;}
   const phone=document.getElementById('rh-phone').value.trim();
   const email=document.getElementById('rh-email').value.trim();
   const address=document.getElementById('rh-address').value.trim();
@@ -3393,9 +3396,9 @@ function saveIdentite(empId){
 }
 
 function saveContrat(empId){
-  if(agBloqueSim(empId))return;
   const contractType=document.getElementById('rh-ctype').value;
   const contractHours=+document.getElementById('mh').value||35;
+  if(agEstSim(empId)){const csV=document.getElementById('rh-cstart').value,ceV=document.getElementById('rh-cend')?.value;simUpdate(empId,{postes:[...mPostes],heures:contractHours,type:contractType,debut:csV||null,fin:(contractType==='CDD'&&ceV)?ceV:null});closeModal();showTab(curTab);return;}
   const grossSalary=+document.getElementById('rh-salary').value||null;
   const csVal=document.getElementById('rh-cstart').value;
   const ceVal=document.getElementById('rh-cend')?.value;
@@ -3547,7 +3550,6 @@ function copyDispoLundi(){
   DISPO_JOURS.forEach(j=>{if(j.k!=='lun')_tmpDispoH[j.k]=src.map(r=>({...r}));});refreshDispoDays();
 }
 function saveDispo(empId){
-  if(agBloqueSim(empId))return;
   const dispoH={};
   for(const j of DISPO_JOURS){
     const rs=_tmpDispoH[j.k]||[];
@@ -3555,6 +3557,7 @@ function saveDispo(empId){
     dispoH[j.k]=mergeRanges(rs);
   }
   const dispoNotes=document.getElementById('rh-dispo-notes')?.value||'';
+  if(agEstSim(empId)){simUpdate(empId,{dispoH});_tmpDispoH=null;closeModal();showTab(curTab);return;}
   db.collection('employees').doc(empId).update({dispoH,dispoNotes})
     .then(()=>{_tmpDispoH=null;closeModal();renderRH();})
     .catch(e=>alert('Erreur: '+e.message));
