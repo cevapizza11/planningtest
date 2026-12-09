@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 18:40</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 18:50</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -2193,17 +2193,22 @@ function pvCourbeChart(dk){
   const X=t=>padL+((t-mn)/span)*(W-padL-padR), Y=v=>padT+(1-v/maxV)*(H-padT-padB);
   const ptsStr=arr=>times.map((t,i)=>X(t).toFixed(1)+','+Y(arr[i]).toFixed(1)).join(' ');
   const area='M'+X(mn).toFixed(1)+','+Y(0).toFixed(1)+' L'+times.map((t,i)=>X(t).toFixed(1)+','+Y(besoin[i]).toFixed(1)).join(' L')+' L'+X(mx).toFixed(1)+','+Y(0).toFixed(1)+' Z';
+  const caTot=hasC?p.creneaux.reduce((s,c)=>s+(+c.ca||0),0):0, couvTot=hasC?p.creneaux.reduce((s,c)=>s+(+c.arrivees||0),0):0;
+  const planAt=m=>S.emps.filter(e=>shifts(dk,e.id).some(s=>!s.fixe&&s.s<=m&&s.e>m)).length;
+  let hover='';
+  if(hasC)p.creneaux.forEach(c=>{const m=pvMin(c.heure);if(m==null)return;const x1=X(m),x2=X(m+cs);hover+='<rect x="'+x1.toFixed(1)+'" y="'+padT+'" width="'+Math.max(1,x2-x1).toFixed(1)+'" height="'+(H-padT-padB)+'" fill="transparent" style="cursor:help"><title>'+c.heure+'  ·  '+(+c.arrivees||0)+' couverts  ·  '+fNum(Math.round(+c.ca||0))+' €\nbesoin '+bes(c)+'  /  planifié '+planAt(Math.round(m+cs/2))+'</title></rect>';});
   let grid='';for(let h=Math.ceil(mn/60)*60;h<=mx;h+=60){const x=X(h);grid+='<line x1="'+x.toFixed(1)+'" y1="'+padT+'" x2="'+x.toFixed(1)+'" y2="'+(H-padB)+'" stroke="#2a3340" stroke-width="1"/><text x="'+x.toFixed(1)+'" y="'+(H-7)+'" font-size="10" fill="#8b97a7" text-anchor="middle">'+(h<1440?h/60+'h':'0h')+'</text>';}
   let yl='';for(let v=0;v<=maxV;v++){const y=Y(v);yl+='<line x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'" stroke="#222a34" stroke-width="'+(v===0?1:0.5)+'"/><text x="2" y="'+(y+3).toFixed(1)+'" font-size="9" fill="#8b97a7">'+v+'</text>';}
   return '<div class="card" style="padding:8px 10px;margin-bottom:8px">'
     +'<div style="display:flex;gap:14px;align-items:center;font-size:11px;margin-bottom:4px;flex-wrap:wrap">'
     +'<b style="color:var(--text-2)">📈 Besoin prévu vs planifié</b>'
     +'<span style="color:#8B5CF6;font-weight:700">■ Besoin prévu</span><span style="color:#0EA5E9;font-weight:700">■ Planifié</span>'
-    +(hasC?'':'<span style="color:var(--muted)">pas de courbe de prévision pour ce jour</span>')+'</div>'
+    +(hasC?'<span style="color:var(--text-2)">· <b style="color:var(--green)">'+fNum(Math.round(caTot))+' €</b> · <b>'+fNum(couvTot)+'</b> couverts prévus</span><span style="color:var(--muted);margin-left:auto">survole la courbe pour le détail ¼ h (couverts · CA)</span>':'<span style="color:var(--muted)">pas de courbe de prévision pour ce jour</span>')+'</div>'
     +'<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block">'
     +yl+grid
     +(hasC?'<path d="'+area+'" fill="#8B5CF6" opacity="0.13"/><polyline points="'+ptsStr(besoin)+'" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round"/>':'')
-    +'<polyline points="'+ptsStr(plan)+'" fill="none" stroke="#0EA5E9" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="'+(hasC?'0':'0')+'"/>'
+    +'<polyline points="'+ptsStr(plan)+'" fill="none" stroke="#0EA5E9" stroke-width="2.5" stroke-linejoin="round"/>'
+    +hover
     +'</svg></div>';
 }
 // ═══════════════════════════════════
