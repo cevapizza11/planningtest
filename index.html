@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 21:45</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.09/12/2026 22:00</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -1835,7 +1835,12 @@ function genSemaine(){
     return{dk,n:o.length,h:mh/60};
   });
   const manqueH=manqueMin/60, eqManque=Math.ceil(manqueH/35);
-  S.genReport={totalH:totalMin/60,manqueH,manqueN,eqManque,parJour,adapt:useAdapt,ts:Date.now()};
+  // Capacité de l'équipe disponible cette semaine (équipiers actifs selon leurs dates de contrat)
+  const toISO=d=>{if(!d)return null;if(typeof d==='string')return d.slice(0,10);if(d&&d.toDate)return iso(d.toDate());try{return iso(new Date(d));}catch(e){return null;}};
+  const d0=openDays[0], d1=openDays[openDays.length-1];
+  const actifs=S.emps.filter(e=>{if(e.actif===false)return false;const cs=toISO(e.contractStart),ce=toISO(e.contractEnd);return (!cs||cs<=d1)&&(!ce||ce>=d0);});
+  const nbEq=actifs.length, capaH=actifs.reduce((s,e)=>s+(+e.heures||35),0), besoinH=totalMin/60;
+  S.genReport={totalH:besoinH,manqueH,manqueN,eqManque,parJour,adapt:useAdapt,nbEq,capaH,besoinH,manqueEq:Math.max(0,Math.ceil((besoinH-capaH)/35)),ts:Date.now()};
   S.brouillon=true;autoSave();renderPlanning();
   const h1=n=>{const h=Math.floor(n),m=Math.round((n-h)*60);return h+' h'+(m?' '+String(m).padStart(2,'0'):'');};
   let msg="⚡ Semaine générée (brouillon)\n\n• Trames chargées puis équipiers affectés automatiquement\n• Heures totales du planning : "+h1(totalMin/60)+"\n";
@@ -2139,6 +2144,7 @@ function renderPlanning(){
         <button class="btn-sec" onclick="annulerGen()" style="color:var(--red)">↺ Annuler</button>
       </div>
       ${S.genReport?(()=>{const g=S.genReport,h1=n=>{const h=Math.floor(n),m=Math.round((n-h)*60);return h+' h'+(m?' '+String(m).padStart(2,'0'):'');};return `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--surface-3);font-size:12px">
+        <div style="margin-bottom:4px"><b>Capacité équipe</b> : ${g.nbEq||0} équipiers dispo · ${h1(g.capaH||0)}/sem &nbsp;—&nbsp; <b>Besoin</b> : ${h1(g.besoinH||0)}${(g.besoinH>g.capaH)?` → <span style="color:var(--red);font-weight:700">équipe trop petite d'environ ${g.manqueEq} équipier(s)</span>`:` → <span style="color:var(--green)">équipe suffisante en volume</span>`}</div>
         ${g.manqueN?`<div style="color:var(--red);font-weight:700">⚠️ Manque sur la semaine : ${h1(g.manqueH)} à pourvoir · ${g.manqueN} créneau(x) · ~${g.eqManque} équipier(s) à recruter (÷ 35 h)</div>
         <div style="color:var(--text-2);margin-top:3px">${g.parJour.filter(j=>j.n).map(j=>fDay(new Date(j.dk+'T12:00'))+' : '+h1(j.h)+' ('+j.n+')').join(' · ')}</div>`
         :`<div style="color:var(--green)">✅ Tous les créneaux sont pourvus — aucun équipier manquant.</div>`}
