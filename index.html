@@ -221,7 +221,7 @@ a{color:var(--gold)}
       <div style="font-size:9px;opacity:.7;letter-spacing:.8px">PLANIFICATION DU PERSONNEL · <b style="color:var(--orange)">🧪 COPIE DE TEST</b></div>
     </div>
     <div style="display:flex;align-items:center;gap:8px">
-      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.10/12/2026 11:20</div>
+      <div style="font-size:9px;opacity:.55;white-space:nowrap">v.10/12/2026 11:35</div>
       <div id="sync-dot" style="width:8px;height:8px;border-radius:50%;background:var(--gold);transition:background .3s" title="Sync Firebase"></div>
     </div>
   </div>
@@ -2399,65 +2399,70 @@ function printTableau(){
 // ═══════════════════════════════════
 function renderPosition(){
   const ds=days();if(!ds.map(iso).includes(SEL))SEL=iso(ds[0]);
-  const PS_=getPS(),needs=calcNeeds(S.fc[SEL]||{});
+  const PS_=getPS(), coupure=+AG().coupure||1020, postes=getPostes();
+  const CUISINE_IDS=['Moule','Sauce','Frite','Plonge'], SERVICE_IDS=['Salle','Bar','Dessert','Livraison'];
   const pills=ds.map(d=>{const dk=iso(d),sel=dk===SEL,we=isWE(d);
     return`<button class="pill${sel?' active':''}${!sel&&we?' we':''}" onclick="SEL='${dk}';renderPosition()"><span style="text-transform:capitalize">${fDay(d)}</span></button>`;}).join('');
-  function empsByPoste(poste){return S.emps.filter(e=>shifts(SEL,e.id).some(sh=>(sh.poste||mainP(e))===poste));}
-  function getHrs(eid,poste){const shs=shifts(SEL,eid).filter(sh=>(sh.poste||mainP(S.emps.find(e=>e.id===eid)||{}))===poste);return(shs.length?shs:shifts(SEL,eid)).map(sh=>fT(sh.s)+'–'+fT(sh.e)).join(' ');}
-  function slotHtml(poste,i){const emps=empsByPoste(poste),e=emps[i],ps=PS_[poste]||{};
-    return`<div style="border:1.5px solid ${ps.bd||'var(--blue-bg)'};border-radius:6px;padding:5px 7px;min-height:44px;background:${e?ps.bg||'var(--bg)':'var(--surface)'}">
-      <div style="font-size:9px;font-weight:700;color:${ps.dot||'var(--muted)'};text-transform:uppercase">${i===0?'Principal':i===1?'Équipier 2':'Renfort '+(i-1)}</div>
-      <div style="font-size:11px;font-weight:700;color:${e?ps.tx||'var(--text)':'var(--faint)'};min-height:15px;border-bottom:1px solid ${ps.bd||'var(--blue-bg)'};margin-top:1px">${e?e.prenom+' '+e.nom:''}</div>
-      <div style="font-size:9px;color:${ps.dot||'var(--muted)'};margin-top:2px;min-height:12px">${e?getHrs(e.id,poste):''}</div>
-    </div>`;}
-  function posteCard(p){const ps=PS_[p.id]||{},need=needs[p.id]||0,cnt=empsByPoste(p.id).length,slots=Math.max(2,need,cnt);
-    return`<div style="flex:1;border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.08);min-width:100px">
-      <div style="padding:5px 9px;background:${ps.dot||'var(--surface-3)'};display:flex;align-items:center;gap:5px;color:var(--text)">
-        <span style="font-size:13px">${p.ico||'📌'}</span><span style="font-size:13px;font-weight:800;flex:1">${p.id}</span>
-        ${need?`<span style="font-size:9px;padding:1px 5px;border-radius:6px;background:rgba(255,255,255,.25);font-weight:700">${cnt}/${need}</span>`:''}
-      </div>
-      <div style="border:1.5px solid ${ps.bd||'var(--blue-bg)'};border-top:none;border-radius:0 0 8px 8px;padding:5px;background:var(--surface);display:flex;flex-direction:column;gap:4px">
-        ${Array.from({length:slots},(_,i)=>slotHtml(p.id,i)).join('')}
-      </div>
-    </div>`;}
-  const CUISINE_IDS=['Moule','Sauce','Frite','Plonge'];
-  const SERVICE_IDS=['Salle','Bar','Dessert','Livraison'];
-  const postes=getPostes();
-  const cuisineP=postes.filter(p=>CUISINE_IDS.includes(p.id));
-  const serviceP=postes.filter(p=>SERVICE_IDS.includes(p.id));
-  const autresP=postes.filter(p=>!CUISINE_IDS.includes(p.id)&&!SERVICE_IDS.includes(p.id));
   const fDate=new Date(SEL+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-  document.getElementById('tab-position').innerHTML=`
-    <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:space-between;margin-bottom:8px">
-      <div><div style="font-size:17px;font-weight:800;color:var(--text)">📋 Plan de positionnement</div><div style="font-size:12px;color:var(--text-2);text-transform:capitalize">${fDate}</div></div>
-      <div class="row" style="gap:6px"><button class="btn-sec" onclick="changeWeek(-1)">‹</button><button class="btn-sec" onclick="changeWeek(1)">›</button><button class="btn-sec" onclick="goToday()">Auj.</button><button class="btn-pri" onclick="printPosition()">🖨️</button></div>
-    </div>
-    <div class="pills" style="margin-bottom:8px">${pills}</div>
-    <div id="pos-plan" class="card" style="padding:12px">
-      <div style="display:flex;align-items:stretch;gap:8px;margin-bottom:10px;padding-bottom:10px;border-bottom:2px solid var(--gold)">
-        <div style="background:linear-gradient(135deg,var(--gold),var(--gold));border-radius:9px;padding:10px 13px;color:var(--ink);min-width:100px;display:flex;flex-direction:column;justify-content:center">
-          <div style="font-size:20px;margin-bottom:2px">🫙</div><div style="font-weight:800;font-size:14px;line-height:1.2">La Marmite<br>Bleue</div>
-          <div style="font-size:8px;opacity:.7;margin-top:3px;text-transform:uppercase">${fDate}</div>
+  const caJ=+(S.fc[SEL]||{}).ca||0;
+  function plan(serv){
+    const inServ=sh=>serv==='midi'?sh.s<coupure:sh.s>=coupure;
+    const empsByPoste=poste=>S.emps.filter(e=>shifts(SEL,e.id).some(sh=>inServ(sh)&&(sh.poste||mainP(e))===poste));
+    const getHrs=(eid,poste)=>{const e=S.emps.find(x=>x.id===eid)||{};return shifts(SEL,eid).filter(sh=>inServ(sh)&&(sh.poste||mainP(e))===poste).map(sh=>fT(sh.s)+'–'+fT(sh.e)).join(' ');};
+    const slotHtml=(poste,i)=>{const emps=empsByPoste(poste),e=emps[i],ps=PS_[poste]||{};
+      return`<div style="border:1.5px solid ${ps.bd||'var(--blue-bg)'};border-radius:6px;padding:5px 7px;min-height:44px;background:${e?ps.bg||'var(--bg)':'var(--surface)'}">
+        <div style="font-size:9px;font-weight:700;color:${ps.dot||'var(--muted)'};text-transform:uppercase">${i===0?'Principal':i===1?'Équipier 2':'Renfort '+(i-1)}</div>
+        <div style="font-size:11px;font-weight:700;color:${e?ps.tx||'var(--text)':'var(--faint)'};min-height:15px;border-bottom:1px solid ${ps.bd||'var(--blue-bg)'};margin-top:1px">${e?e.prenom+' '+e.nom:''}</div>
+        <div style="font-size:9px;color:${ps.dot||'var(--muted)'};margin-top:2px;min-height:12px">${e?getHrs(e.id,poste):''}</div>
+      </div>`;};
+    const posteCard=p=>{const ps=PS_[p.id]||{},cnt=empsByPoste(p.id).length,slots=Math.max(2,cnt);
+      return`<div style="flex:1;border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.08);min-width:100px">
+        <div style="padding:5px 9px;background:${ps.dot||'var(--surface-3)'};display:flex;align-items:center;gap:5px;color:var(--text)">
+          <span style="font-size:13px">${p.ico||'📌'}</span><span style="font-size:13px;font-weight:800;flex:1">${p.id}</span>
+          <span style="font-size:9px;padding:1px 5px;border-radius:6px;background:rgba(255,255,255,.25);font-weight:700">${cnt}</span>
         </div>
-        <div style="flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
-          ${[{l:'CA prévu',v:(+(S.fc[SEL]||{}).ca||0)?fNum(+(S.fc[SEL]||{}).ca)+'€':'—'},{l:'Transactions',v:getTrans(S.fc[SEL]||{})||'—'},{l:'Équipiers planifiés',v:S.emps.filter(e=>shifts(SEL,e.id).length>0).length},{l:'Shift',v:''}]
-            .map(({l,v})=>`<div style="border:1.5px solid var(--blue-bg);border-radius:8px;padding:7px"><div style="font-size:9px;color:var(--text-2);font-weight:600;margin-bottom:3px">${l}</div><div style="font-size:16px;font-weight:800;color:var(--text)">${v}</div></div>`).join('')}
+        <div style="border:1.5px solid ${ps.bd||'var(--blue-bg)'};border-top:none;border-radius:0 0 8px 8px;padding:5px;background:var(--surface);display:flex;flex-direction:column;gap:4px">
+          ${Array.from({length:slots},(_,i)=>slotHtml(p.id,i)).join('')}
+        </div>
+      </div>`;};
+    const cuisineP=postes.filter(p=>CUISINE_IDS.includes(p.id)&&empsByPoste(p.id).length);
+    const serviceP=postes.filter(p=>SERVICE_IDS.includes(p.id)&&empsByPoste(p.id).length);
+    const autresP=postes.filter(p=>!CUISINE_IDS.includes(p.id)&&!SERVICE_IDS.includes(p.id)&&empsByPoste(p.id).length);
+    const nbEq=S.emps.filter(e=>shifts(SEL,e.id).some(inServ)).length;
+    const lab=serv==='midi'?'☀️ Service du midi':'🌙 Service du soir';
+    const sect=(titre,arr)=>arr.length?`<div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.8px;margin:4px 0;display:flex;align-items:center;gap:6px"><span style="flex:1;height:1px;background:var(--blue-bg)"></span>${titre}<span style="flex:1;height:1px;background:var(--blue-bg)"></span></div><div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px">${arr.map(posteCard).join('')}</div>`:'';
+    if(!cuisineP.length&&!serviceP.length&&!autresP.length) return `<div id="pos-plan-${serv}" class="card" style="padding:14px;margin-bottom:10px;color:var(--muted)">${lab} — aucun équipier positionné.</div>`;
+    return`<div id="pos-plan-${serv}" class="print-page card" style="padding:12px;margin-bottom:10px">
+      <div style="display:flex;align-items:stretch;gap:8px;margin-bottom:10px;padding-bottom:10px;border-bottom:2px solid var(--gold)">
+        <div style="background:linear-gradient(135deg,var(--gold),var(--gold));border-radius:9px;padding:10px 13px;color:var(--ink);min-width:110px;display:flex;flex-direction:column;justify-content:center">
+          <div style="font-size:20px;margin-bottom:2px">🫙</div><div style="font-weight:800;font-size:14px;line-height:1.2">La Marmite<br>Bleue</div>
+          <div style="font-size:8px;opacity:.75;margin-top:3px;text-transform:uppercase">${fDate}</div>
+        </div>
+        <div style="flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+          ${[{l:'Service',v:lab},{l:'CA prévu (jour)',v:caJ?fNum(caJ)+'€':'—'},{l:'Équipiers',v:nbEq}].map(({l,v})=>`<div style="border:1.5px solid var(--blue-bg);border-radius:8px;padding:7px"><div style="font-size:9px;color:var(--text-2);font-weight:600;margin-bottom:3px">${l}</div><div style="font-size:15px;font-weight:800;color:var(--text)">${v}</div></div>`).join('')}
         </div>
       </div>
-      ${cuisineP.length?`<div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.8px;margin:4px 0;display:flex;align-items:center;gap:6px"><span style="flex:1;height:1px;background:var(--blue-bg)"></span>🍳 Cuisine<span style="flex:1;height:1px;background:var(--blue-bg)"></span></div><div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px">${cuisineP.map(posteCard).join('')}</div>`:''}
-      ${serviceP.length?`<div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.8px;margin:4px 0;display:flex;align-items:center;gap:6px"><span style="flex:1;height:1px;background:var(--blue-bg)"></span>🍽️ Service<span style="flex:1;height:1px;background:var(--blue-bg)"></span></div><div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px">${serviceP.map(posteCard).join('')}</div>`:''}
-      ${autresP.length?`<div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.8px;margin:4px 0;display:flex;align-items:center;gap:6px"><span style="flex:1;height:1px;background:var(--blue-bg)"></span>Autres<span style="flex:1;height:1px;background:var(--blue-bg)"></span></div><div style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:8px">${autresP.map(posteCard).join('')}</div>`:''}
+      ${sect('🍳 Cuisine',cuisineP)}${sect('🍽️ Service',serviceP)}${sect('Autres',autresP)}
       <div style="display:grid;grid-template-columns:1fr 1fr 1.1fr;gap:8px;padding-top:8px;border-top:1px solid var(--blue-bg)">
         ${['📋 Remarques service','⚠️ Points d\'attention'].map(t=>`<div style="border:1.5px solid var(--blue-bg);border-radius:8px;padding:8px"><div style="font-size:11px;font-weight:700;color:var(--text);margin-bottom:5px">${t}</div>${[1,2,3].map(()=>'<div style="border-bottom:1px solid var(--border);height:18px;margin-bottom:3px"></div>').join('')}</div>`).join('')}
         <div style="border:1.5px solid var(--blue-bg);border-radius:8px;padding:8px;background:var(--bg)">
-          <div style="font-size:11px;font-weight:700;color:var(--gold);margin-bottom:5px">👤 Responsable</div>
+          <div style="font-size:11px;font-weight:700;color:var(--gold);margin-bottom:5px">👤 Responsable ${serv==='midi'?'midi':'soir'}</div>
           <div style="font-size:9px;color:var(--muted)">Nom</div><div style="border-bottom:1px solid var(--blue-bg);height:18px;margin-bottom:4px"></div>
-          <div style="display:flex;gap:8px"><div style="flex:1"><div style="font-size:9px;color:var(--muted)">Date</div><div style="border-bottom:1px solid var(--blue-bg);height:18px"></div></div><div style="flex:1"><div style="font-size:9px;color:var(--muted)">Shift</div><div style="border-bottom:1px solid var(--blue-bg);height:18px"></div></div></div>
+          <div style="display:flex;gap:8px"><div style="flex:1"><div style="font-size:9px;color:var(--muted)">Date</div><div style="border-bottom:1px solid var(--blue-bg);height:18px"></div></div></div>
         </div>
       </div>
     </div>`;
+  }
+  document.getElementById('tab-position').innerHTML=`
+    <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:space-between;margin-bottom:8px">
+      <div><div style="font-size:17px;font-weight:800;color:var(--text)">📋 Plan de positionnement</div><div style="font-size:12px;color:var(--text-2);text-transform:capitalize">${fDate}</div></div>
+      <div class="row" style="gap:6px"><button class="btn-sec" onclick="changeWeek(-1)">‹</button><button class="btn-sec" onclick="changeWeek(1)">›</button><button class="btn-sec" onclick="goToday()">Auj.</button><button class="btn-pri" onclick="printPosition('midi')">🖨️ Midi</button><button class="btn-pri" onclick="printPosition('soir')">🖨️ Soir</button></div>
+    </div>
+    <div class="pills" style="margin-bottom:8px">${pills}</div>
+    ${plan('midi')}
+    ${plan('soir')}`;
 }
-function printPosition(){const p=document.getElementById('pos-plan');if(!p)return;doPrint(`<div class="print-page">${p.outerHTML}</div>`);}
+function printPosition(serv){const p=document.getElementById('pos-plan-'+(serv||'midi'));if(!p){alert('Rien à imprimer pour ce service.');return;}doPrint(`<style>@page{margin:8mm}</style><div class="print-page">${p.outerHTML}</div>`);}
 // Frise horaire imprimable d'un jour (liste des équipiers + barres), mise à l'échelle pour tenir sur une page paysage
 // Couleurs claires pour l'impression (fond blanc)
 const PRINT_COL={blue:['#dbeafe','#2563eb','#1e3a8a'],orange:['#ffedd5','#ea580c','#7c2d12'],purple:['#ede9fe','#7c3aed','#4c1d95'],green:['#dcfce7','#16a34a','#14532d'],red:['#ffe4e6','#e11d48','#881337'],teal:['#ccfbf1','#0d9488','#134e4a'],yellow:['#fef9c3','#ca8a04','#713f12'],pink:['#fce7f3','#db2777','#831843'],indigo:['#e0e7ff','#4f46e5','#312e81'],cyan:['#cffafe','#0891b2','#164e63'],slate:['#e2e8f0','#475569','#1e293b'],lime:['#ecfccb','#65a30d','#365314']};
